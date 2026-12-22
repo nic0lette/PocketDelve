@@ -20,10 +20,12 @@ import {
   openChestChoice,
   openChestModal,
   openCombat,
+  pickUpFloorLoot,
   rerollCombat,
   rollCombat,
   salvageFloorLoot,
   toggleCombatScroll,
+  willAutoTakeLoot,
 } from '../engine';
 import { generateDungeon } from '../generator';
 import { computeRevealedTiles, getReachableMap } from '../movement';
@@ -534,31 +536,101 @@ describe('books, combat, fountains, chests, scoring & simulator', () => {
     expect(sw.combat?.outcome).toBe('lose');
   });
 
-  it('drops loot on floor instead of blocking when winning with full slots, and allows salvage', () => {
-    let state = createInitialState(12345);
+  it('auto-upgrades weakest weapon when enabled and drops weaker/disabled weapons honestly', () => {
+    // 1. [1, 1] + +2 drop (default autoUpgradeWeapons: true) -> equips +2, drops +1
+    let state = createInitialState(12345, { autoUpgradeWeapons: true });
     const mKey = (Object.keys(state.tiles) as TileKey[]).find(
       (k) => state.tiles[k].distance === 1 && state.tiles[k].monster?.alive
     )!;
     state.tiles[mKey].monster!.strength = 6;
     state.tiles[mKey].monster!.loot = {
       type: 'weapon',
-      weapon: { id: 'w_drop', name: 'Battleaxe', atk: 2, tier: 2 },
+      weapon: { id: 'w_up2', name: 'Battleaxe', atk: 2, tier: 2 },
     };
     state.weapons = [
       { id: 'w1', name: 'Dagger', atk: 1, tier: 1 },
-      { id: 'w2', name: 'Mace', atk: 2, tier: 2 },
+      { id: 'w2', name: 'Shortsword', atk: 1, tier: 1 },
     ];
-
+    expect(willAutoTakeLoot(state, state.tiles[mKey].monster!.loot)).toBe('upgrade');
     state = openCombat(state, mKey);
     state = rollCombat(state, fixedRng(dieVal(6), dieVal(6)));
     state = closeCombat(state);
     expect(state.modal.type).toBe('none');
+    expect(state.weapons.map((w) => w.atk)).toEqual([2, 1]);
     expect(state.tiles[mKey].floorLoot.length).toBe(1);
+    expect(
+      state.tiles[mKey].floorLoot[0].type === 'weapon' && state.tiles[mKey].floorLoot[0].weapon.atk
+    ).toBe(1);
 
-    const prevTreasure = state.treasure;
-    state = salvageFloorLoot(state, mKey, 0);
-    expect(state.tiles[mKey].floorLoot.length).toBe(0);
-    expect(state.treasure).toBe(prevTreasure + SALVAGE_VALUE);
+    // 2. [1, 2] + +3 drop -> replaces the +1 (weakest), yielding [3, 2]
+    let up3 = createInitialState(12345, { autoUpgradeWeapons: true });
+    const m3Key = (Object.keys(up3.tiles) as TileKey[]).find(
+      (k) => up3.tiles[k].distance === 1 && up3.tiles[k].monster?.alive
+    )!;
+    up3.tiles[m3Key].monster!.strength = 6;
+    up3.tiles[m3Key].monster!.loot = {
+      type: 'weapon',
+      weapon: { id: 'w_up3', name: 'Runeblade', atk: 3, tier: 3 },
+      treasure: 50,
+    };
+    up3.weapons = [
+      { id: 'w_a', name: 'Mace', atk: 2, tier: 2 },
+      { id: 'w_b', name: 'Dagger', atk: 1, tier: 1 },
+    ];
+    up3 = openCombat(up3, m3Key);
+    up3 = rollCombat(up3, fixedRng(dieVal(6), dieVal(6)));
+    up3 = closeCombat(up3);
+    expect(up3.weapons.map((w) => w.atk)).toEqual([2, 3]);
+    expect(up3.treasure).toBe(50);
+    expect(
+      up3.tiles[m3Key].floorLoot[0].type === 'weapon' && up3.tiles[m3Key].floorLoot[0].weapon.atk
+    ).toBe(1);
+
+    // 3. [2, 2] + +2 drop -> does NOT replace; drops onto floor, willAutoTakeLoot === 'drop'
+    let eq = createInitialState(12345, { autoUpgradeWeapons: true });
+    const eqKey = (Object.keys(eq.tiles) as TileKey[]).find(
+      (k) => eq.tiles[k].distance === 1 && eq.tiles[k].monster?.alive
+    )!;
+    eq.tiles[eqKey].monster!.strength = 6;
+    eq.tiles[eqKey].monster!.loot = {
+      type: 'weapon',
+      weapon: { id: 'w_eq', name: 'Mace', atk: 2, tier: 2 },
+    };
+    eq.weapons = [
+      { id: 'w1', name: 'Battleaxe', atk: 2, tier: 2 },
+      { id: 'w2', name: 'Mace', atk: 2, tier: 2 },
+    ];
+    expect(willAutoTakeLoot(eq, eq.tiles[eqKey].monster!.loot)).toBe('drop');
+    eq = openCombat(eq, eqKey);
+    eq = rollCombat(eq, fixedRng(dieVal(6), dieVal(6)));
+    eq = closeCombat(eq);
+    expect(eq.tiles[eqKey].floorLoot.length).toBe(1);
+    const prevTreasure = eq.treasure;
+    eq = salvageFloorLoot(eq, eqKey, 0);
+    expect(eq.treasure).toBe(prevTreasure + SALVAGE_VALUE);
+
+    // 4. autoUpgradeWeapons: false -> [1, 1] + +2 drop stays on floor; pickUpFloorLoot opens swap
+    let off = createInitialState(12345, { autoUpgradeWeapons: false });
+    const offKey = (Object.keys(off.tiles) as TileKey[]).find(
+      (k) => off.tiles[k].distance === 1 && off.tiles[k].monster?.alive
+    )!;
+    off.tiles[offKey].monster!.strength = 6;
+    off.tiles[offKey].monster!.loot = {
+      type: 'weapon',
+      weapon: { id: 'w_off', name: 'Battleaxe', atk: 2, tier: 2 },
+    };
+    off.weapons = [
+      { id: 'w1', name: 'Dagger', atk: 1, tier: 1 },
+      { id: 'w2', name: 'Shortsword', atk: 1, tier: 1 },
+    ];
+    expect(willAutoTakeLoot(off, off.tiles[offKey].monster!.loot)).toBe('drop');
+    off = openCombat(off, offKey);
+    off = rollCombat(off, fixedRng(dieVal(6), dieVal(6)));
+    off = closeCombat(off);
+    expect(off.weapons.map((w) => w.atk)).toEqual([1, 1]);
+    expect(off.tiles[offKey].floorLoot.length).toBe(1);
+    off = pickUpFloorLoot(off, offKey, 0);
+    expect(off.modal.type).toBe('loot_swap');
   });
 
   it('opens a locked chest without auto-modal on arrival and spends 1 key', () => {

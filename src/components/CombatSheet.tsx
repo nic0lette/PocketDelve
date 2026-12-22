@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { SCROLL_DEFS, describeLoot } from '../game/content';
+import { willAutoTakeLoot } from '../game/engine';
 import { calculateCombatOdds, getThreatTier } from '../game/odds';
 import type { GameState } from '../game/types';
 import { DieFace, MonsterIcon } from './Icons';
@@ -234,30 +235,46 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
           </>
         )}
 
-        {!rollingAnim && combat.phase === 'resolved' && (
-          <>
-            <div className={`outcome-banner ${combat.outcome ?? 'tie'}`}>
-              {combat.outcome === 'win'
-                ? monster.isBoss
-                  ? 'Victory!'
-                  : combat.healedAmount
-                    ? `Victory! (+${combat.healedAmount} HP)`
-                    : 'Victory!'
-                : combat.outcome === 'blocked'
-                  ? 'Blocked! (Iron Buckler)'
-                  : combat.outcome === 'tie'
-                    ? 'Stalemate'
-                    : 'Defeat'}
-            </div>
-            <button className="btn btn-primary btn-full" onClick={onClose}>
-              {combat.outcome === 'win'
-                ? monster.isBoss
-                  ? 'See Score'
-                  : `Take ${describeLoot(monster.loot)}`
-                : 'Continue'}
-            </button>
-          </>
-        )}
+        {!rollingAnim && combat.phase === 'resolved' && (() => {
+          const lootAction =
+            combat.outcome === 'win' && !monster.isBoss
+              ? willAutoTakeLoot(state, monster.loot)
+              : null;
+          const healTag = combat.healedAmount ? ` (+${combat.healedAmount} HP)` : '';
+          const bannerText =
+            combat.outcome === 'win'
+              ? monster.isBoss
+                ? 'Victory!'
+                : lootAction === 'drop'
+                  ? `Victory!${healTag} · Dropped ${describeLoot(monster.loot)}`
+                  : `Victory!${healTag}`
+              : combat.outcome === 'blocked'
+                ? 'Blocked! (Iron Buckler)'
+                : combat.outcome === 'tie'
+                  ? 'Stalemate'
+                  : 'Defeat';
+          const buttonText =
+            combat.outcome === 'win'
+              ? monster.isBoss
+                ? 'See Score'
+                : lootAction === 'upgrade' && monster.loot.type === 'weapon'
+                  ? `Equip ${monster.loot.weapon.name} (+${monster.loot.weapon.atk})`
+                  : lootAction === 'take'
+                    ? `Take ${describeLoot(monster.loot)}`
+                    : 'Continue'
+              : 'Continue';
+
+          return (
+            <>
+              <div className={`outcome-banner ${combat.outcome ?? 'tie'}`}>
+                {bannerText}
+              </div>
+              <button className="btn btn-primary btn-full" onClick={onClose}>
+                {buttonText}
+              </button>
+            </>
+          );
+        })()}
 
         {combat.phase === 'preview' && !rollingAnim && (
           <div className="btn-row">

@@ -19,7 +19,9 @@ import { randomSeed, type Rng } from './rng';
 import {
   toTileKey,
   type ActiveCombat,
+  type GameSettings,
   type GameState,
+  type LootDrop,
   type PendingLoot,
   type PersistedStats,
   type ScoreBreakdown,
@@ -27,9 +29,78 @@ import {
   type Tile,
   type TileKey,
   type TrinketId,
+  type Weapon,
 } from './types';
 
 const STATS_STORAGE_KEY = 'pocket_delve_stats_v2';
+const SETTINGS_STORAGE_KEY = 'pocket_delve_settings_v1';
+
+export function defaultSettings(): GameSettings {
+  return { autoUpgradeWeapons: true };
+}
+
+export function loadSettings(): GameSettings {
+  try {
+    if (typeof window === 'undefined') return defaultSettings();
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return defaultSettings();
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    return {
+      autoUpgradeWeapons:
+        typeof parsed.autoUpgradeWeapons === 'boolean' ? parsed.autoUpgradeWeapons : true,
+    };
+  } catch {
+    return defaultSettings();
+  }
+}
+
+export function saveSettings(settings: GameSettings): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+export function setAutoUpgradeWeapons(state: GameState, enabled: boolean): GameState {
+  saveSettings({ autoUpgradeWeapons: enabled });
+  return { ...state, autoUpgradeWeapons: enabled };
+}
+
+export function findWeakestWeaponIndex(weapons: readonly Weapon[]): number {
+  if (weapons.length === 0) return -1;
+  let weakIdx = 0;
+  for (let i = 1; i < weapons.length; i++) {
+    if (weapons[i].atk < weapons[weakIdx].atk) {
+      weakIdx = i;
+    }
+  }
+  return weakIdx;
+}
+
+export function canAutoUpgradeWeapon(
+  state: Pick<GameState, 'weapons' | 'autoUpgradeWeapons'>,
+  weapon: Weapon
+): boolean {
+  if (!state.autoUpgradeWeapons || state.weapons.length < 2) return false;
+  const weakIdx = findWeakestWeaponIndex(state.weapons);
+  return weakIdx >= 0 && weapon.atk > state.weapons[weakIdx].atk;
+}
+
+export function willAutoTakeLoot(
+  state: Pick<GameState, 'weapons' | 'scrolls' | 'scrollSlots' | 'autoUpgradeWeapons'>,
+  loot: LootDrop
+): 'take' | 'upgrade' | 'drop' {
+  if (loot.type === 'key' || loot.type === 'treasure') return 'take';
+  if (loot.type === 'weapon') {
+    if (state.weapons.length < 2) return 'take';
+    if (canAutoUpgradeWeapon(state, loot.weapon)) return 'upgrade';
+    return 'drop';
+  }
+  if (state.scrolls.length < state.scrollSlots) return 'take';
+  return 'drop';
+}
 
 export function getSalvageValue(state: Pick<GameState, 'trinkets'>): number {
   return state.trinkets.includes('merchant_charm') ? MERCHANT_SALVAGE_VALUE : SALVAGE_VALUE;
@@ -130,8 +201,11 @@ function revealAround(tiles: Record<TileKey, Tile>, originKey: TileKey, sightDep
   return updated;
 }
 
-export function createInitialState(seed?: number): GameState {
+export function createInitialState(seed?: number, settings?: Partial<GameSettings>): GameState {
   const actualSeed = seed ?? randomSeed();
+  const resolvedSettings = {
+    autoUpgradeWeapons: settings?.autoUpgradeWeapons ?? loadSettings().autoUpgradeWeapons,
+  };
   const { tiles: generatedTiles, bossKey } = generateDungeon(actualSeed);
   const heroKey = toTileKey(0, 0);
   const revealedTiles = revealAround(generatedTiles, heroKey, 1);
@@ -156,6 +230,7 @@ export function createInitialState(seed?: number): GameState {
     modal: { type: 'none' },
     pendingLootQueue: [],
     blinkMode: false,
+    autoUpgradeWeapons: resolvedSettings.autoUpgradeWeapons,
     stats: {
       monstersSlain: 0,
       fountainsUsed: 0,
@@ -425,6 +500,18 @@ function grantLootQueue(state: GameState, items: PendingLoot[]): GameState {
             : `Equipped ${loot.weapon.name} (+${loot.weapon.atk})`,
           'good'
         );
+      } else if (canAutoUpgradeWeapon(next, loot.weapon)) {
+        const weakIdx = findWeakestWeaponIndex(next.weapons);
+        const weapons = [...next.weapons];
+        const dropped = weapons[weakIdx];
+        weapons[weakIdx] = loot.weapon;
+        const updatedTiles = cloneTiles(next.tiles);
+        updatedTiles[item.tileKey].floorLoot.push({ type: 'weapon', weapon: dropped });
+        next = addToast(
+          { ...next, weapons, tiles: updatedTiles },
+          `Equipped ${loot.weapon.name} (+${loot.weapon.atk}) · replaced ${dropped.name} (+${dropped.atk})`,
+          'good'
+        );
       } else {
         overflow.push({ ...item, loot: { type: 'weapon', weapon: loot.weapon } });
       }
@@ -676,6 +763,18 @@ export function closeCombat(state: GameState): GameState {
         const updatedTiles = cloneTiles(next.tiles);
         if (loot.treasure) {
           next = { ...next, treasure: next.treasure + loot.treasure };
+        }
+        if (canAutoUpgradeWeapon(next, loot.weapon)) {
+          const weakIdx = findWeakestWeaponIndex(next.weapons);
+          const weapons = [...next.weapons];
+          const dropped = weapons[weakIdx];
+          weapons[weakIdx] = loot.weapon;
+          updatedTiles[combat.monsterKey].floorLoot.push({ type: 'weapon', weapon: dropped });
+          return addToast(
+            { ...next, weapons, tiles: updatedTiles },
+            `Equipped ${loot.weapon.name} (+${loot.weapon.atk}) · dropped ${dropped.name} (+${dropped.atk})`,
+            'good'
+          );
         }
         updatedTiles[combat.monsterKey].floorLoot.push({ type: 'weapon', weapon: loot.weapon });
         return addToast(

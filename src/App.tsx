@@ -30,6 +30,7 @@ import {
   rollCombat,
   salvageFloorLoot,
   salvageLoot,
+  setAutoUpgradeWeapons,
   startBlinkMode,
   toggleBloodPact,
   toggleCombatScroll,
@@ -223,6 +224,9 @@ export const App: React.FC = () => {
         onSwapLoot={(idx) => setState((prev) => (prev ? equipOrSwapLoot(prev, idx) : prev))}
         onSalvageLoot={() => setState((prev) => (prev ? salvageLoot(prev) : prev))}
         onLeaveLoot={() => setState((prev) => (prev ? leaveLootOnFloor(prev) : prev))}
+        onToggleAutoUpgrade={() =>
+          setState((prev) => (prev ? setAutoUpgradeWeapons(prev, !prev.autoUpgradeWeapons) : prev))
+        }
         onDismiss={() => setState((prev) => (prev ? dismissModal(prev) : prev))}
         onPlayAgain={() => startRun()}
         onMenu={() => setState(null)}

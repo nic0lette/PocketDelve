@@ -1,6 +1,6 @@
 import React from 'react';
 import { describeLoot } from '../game/content';
-import { getSalvageValue } from '../game/engine';
+import { canAutoUpgradeWeapon, getSalvageValue } from '../game/engine';
 import type { GameState, TileKey } from '../game/types';
 import { BookIcon, ChestIcon, FountainIcon, ScrollIcon, SwordIcon } from './Icons';
 
@@ -94,6 +94,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
         const slotFull =
           (isWeapon && state.weapons.length >= 2) ||
           (isScroll && state.scrolls.length >= state.scrollSlots);
+        const canUpgrade = isWeapon && canAutoUpgradeWeapon(state, loot.weapon);
 
         return (
           <div key={`${tile.key}_fl_${idx}`} className="room-strip-row">
@@ -120,7 +121,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
                 className="room-strip-btn primary"
                 onClick={() => onTakeFloorLoot(tile.key, idx)}
               >
-                {slotFull ? 'Swap' : 'Take'}
+                {canUpgrade ? 'Upgrade' : slotFull ? 'Swap' : 'Take'}
               </button>
             </div>
           </div>

@@ -1328,6 +1328,38 @@ button:disabled {
   color: var(--gold-soft);
 }
 
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(229, 184, 105, 0.08);
+  border: 1px solid rgba(229, 184, 105, 0.28);
+  margin-bottom: 12px;
+}
+
+.switch-pill {
+  flex-shrink: 0;
+  min-width: 52px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: var(--text-muted);
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.switch-pill.on {
+  background: linear-gradient(180deg, #34d399, #10b981);
+  border-color: #a7f3d0;
+  color: #052e16;
+}
+
 @media (min-width: 720px) {
   .hero-grid {
     grid-template-columns: 1fr 1fr;

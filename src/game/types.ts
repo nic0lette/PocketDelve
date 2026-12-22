@@ -222,6 +222,10 @@ export interface RunStats {
   damageTaken: number;
 }
 
+export interface GameSettings {
+  autoUpgradeWeapons: boolean;
+}
+
 export interface PersistedStats {
   bestScore: number;
   wins: number;
@@ -251,6 +255,7 @@ export interface GameState {
   modal: ActiveModal;
   pendingLootQueue: PendingLoot[];
   blinkMode: boolean;
+  autoUpgradeWeapons: boolean;
   stats: RunStats;
   score: ScoreBreakdown | null;
   lastMessage: string | null;

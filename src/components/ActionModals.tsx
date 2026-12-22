@@ -16,6 +16,7 @@ interface ActionModalsProps {
   onSwapLoot: (slotIndex: number) => void;
   onSalvageLoot: () => void;
   onLeaveLoot: () => void;
+  onToggleAutoUpgrade: () => void;
   onDismiss: () => void;
   onPlayAgain: () => void;
   onMenu: () => void;
@@ -28,6 +29,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   onSwapLoot,
   onSalvageLoot,
   onLeaveLoot,
+  onToggleAutoUpgrade,
   onDismiss,
   onPlayAgain,
   onMenu,
@@ -294,9 +296,27 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
       <div className="sheet-backdrop center" onClick={onDismiss}>
         <div className="sheet modal-card" onClick={(e) => e.stopPropagation()}>
           <div className="sheet-header">
-            <h2 className="sheet-title">How to Play</h2>
+            <h2 className="sheet-title">Settings & Rules</h2>
             <button className="icon-btn" onClick={onDismiss} aria-label="Close">
               ×
+            </button>
+          </div>
+          <div className="settings-row">
+            <div>
+              <div style={{ fontWeight: 800, fontSize: 13, color: 'var(--text)' }}>
+                Auto-upgrade weakest weapon
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                Stronger weapons automatically replace your weakest slot (old weapon drops on floor).
+              </div>
+            </div>
+            <button
+              className={`switch-pill ${state.autoUpgradeWeapons ? 'on' : ''}`}
+              role="switch"
+              aria-checked={state.autoUpgradeWeapons}
+              onClick={onToggleAutoUpgrade}
+            >
+              {state.autoUpgradeWeapons ? 'ON' : 'OFF'}
             </button>
           </div>
           <div className="rules-list">
