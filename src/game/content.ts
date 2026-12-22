@@ -1,76 +1,93 @@
 import type {
   ChestRewardBundle,
-  HeroDef,
-  HeroId,
   LootDrop,
   Monster,
   MonsterKind,
   ScrollDef,
   ScrollItem,
   ScrollKind,
+  SkillDef,
+  SkillId,
   TrinketDef,
   TrinketId,
   Weapon,
 } from './types';
 import { pick, type Rng } from './rng';
 
-export const HEROES: Record<HeroId, HeroDef> = {
-  knight: {
-    id: 'knight',
-    name: 'Sir Rowan',
-    title: 'Knight',
-    powerName: 'Second Wind',
-    powerDesc: 'Once per fight, reroll both dice if you tie or lose.',
+export const SKILL_DEFS: Record<SkillId, SkillDef> = {
+  second_wind: {
+    id: 'second_wind',
+    name: 'Second Wind',
+    shortDesc: 'Reroll 1× per fight',
+    desc: 'Once per fight, reroll both dice after a Stalemate or Defeat.',
     color: '#60a5fa',
-    accent: '#bfdbfe',
-    maxHp: 5,
-    scrollSlots: 3,
-    startingScrolls: [],
   },
-  rogue: {
-    id: 'rogue',
-    name: 'Vex',
-    title: 'Rogue',
-    powerName: 'Shadowstep',
-    powerDesc: 'Slip straight through living monsters to safe rooms beyond.',
+  shadowstep: {
+    id: 'shadowstep',
+    name: 'Shadowstep',
+    shortDesc: 'Slip past monsters',
+    desc: 'Walk straight through living monster rooms to safe rooms beyond.',
     color: '#34d399',
-    accent: '#a7f3d0',
-    maxHp: 5,
-    scrollSlots: 3,
-    startingScrolls: [],
   },
-  bloodmage: {
-    id: 'bloodmage',
-    name: 'Maren',
-    title: 'Blood Mage',
-    powerName: 'Blood Pact',
-    powerDesc: 'In combat (at 2+ HP), spend 1 HP for +3 Attack.',
+  blood_pact: {
+    id: 'blood_pact',
+    name: 'Blood Pact',
+    shortDesc: '−1 HP → +3 ATK',
+    desc: 'In combat (at 2+ HP), toggle −1 HP for +3 Attack.',
     color: '#f87171',
-    accent: '#fecaca',
-    maxHp: 5,
-    scrollSlots: 3,
-    startingScrolls: [],
   },
-  arcanist: {
-    id: 'arcanist',
-    name: 'Lyra',
-    title: 'Arcanist',
-    powerName: 'Spellweave',
-    powerDesc: '4 Scroll slots; starts with Firebolt (+2) & Blink.',
+  spellweave: {
+    id: 'spellweave',
+    name: 'Spellweave',
+    shortDesc: '+1 slot + Firebolt & Blink',
+    desc: 'Gain +1 Scroll slot (4 total) and receive Firebolt (+2) & Blink scrolls.',
     color: '#c084fc',
-    accent: '#e9d5ff',
-    maxHp: 5,
-    scrollSlots: 4,
-    startingScrolls: ['firebolt', 'blink'],
+  },
+  loaded_die: {
+    id: 'loaded_die',
+    name: 'Edge of Fortune',
+    shortDesc: 'Stalemates win',
+    desc: 'Matching a monster’s Strength counts as a Victory.',
+    color: '#fbbf24',
+  },
+  twin_strike: {
+    id: 'twin_strike',
+    name: 'Twin Strike',
+    shortDesc: 'Doubles +2 ATK',
+    desc: 'Whenever both dice show the same number, add +2 Attack.',
+    color: '#fb923c',
+  },
+  reroll_ones: {
+    id: 'reroll_ones',
+    name: 'Surefoot',
+    shortDesc: 'Reroll any 1 once',
+    desc: 'Any die rolling a 1 is automatically rerolled once.',
+    color: '#2dd4bf',
+  },
+  high_roller: {
+    id: 'high_roller',
+    name: 'Keen Eye',
+    shortDesc: 'Each 6 adds +1 ATK',
+    desc: 'Every die that lands on 6 adds +1 Attack to your roll.',
+    color: '#a3e635',
+  },
+  stalemate_strike: {
+    id: 'stalemate_strike',
+    name: 'Relentless',
+    shortDesc: 'Reroll on Stalemate',
+    desc: 'Once per fight, reroll both dice for free after a Stalemate.',
+    color: '#38bdf8',
+  },
+  tough_hide: {
+    id: 'tough_hide',
+    name: 'Iron Resolve',
+    shortDesc: '+1 Max HP & heal 2',
+    desc: 'Permanently gain +1 Max HP and immediately heal +2 HP.',
+    color: '#f472b6',
   },
 };
 
-export const HERO_LIST: HeroDef[] = [
-  HEROES.knight,
-  HEROES.rogue,
-  HEROES.bloodmage,
-  HEROES.arcanist,
-];
+export const ALL_SKILL_IDS: SkillId[] = Object.keys(SKILL_DEFS) as SkillId[];
 
 export const SCROLL_DEFS: Record<ScrollKind, ScrollDef> = {
   firebolt: {
@@ -123,39 +140,25 @@ export const SCROLL_DEFS: Record<ScrollKind, ScrollDef> = {
 };
 
 export const TRINKET_DEFS: Record<TrinketId, TrinketDef> = {
-  loaded_die: {
-    id: 'loaded_die',
-    name: 'Loaded Die',
-    shortDesc: 'Ties count as wins',
-    desc: 'Matching a monster’s Strength now defeats it instead of a standoff.',
-    color: '#fbbf24',
-  },
-  twin_strike: {
-    id: 'twin_strike',
-    name: 'Twin Strike',
-    shortDesc: 'Doubles add +2 ATK',
-    desc: 'Whenever both dice show the same number, add +2 to your roll.',
-    color: '#f97316',
-  },
   vampire_fang: {
     id: 'vampire_fang',
     name: 'Vampire Fang',
     shortDesc: 'Heal 1 on Str 9+ kill',
-    desc: 'Slaying a monster of Strength 9 or higher restores 1 HP.',
+    desc: 'Defeating a monster of Strength 9 or higher restores 1 HP.',
     color: '#ef4444',
   },
   iron_buckler: {
     id: 'iron_buckler',
     name: 'Iron Buckler',
     shortDesc: 'Block 1st loss (fountain recharge)',
-    desc: 'Ignore damage from your next lost fight. Recharges when you drink a Fountain.',
+    desc: 'Ignore damage from your next Defeat. Recharges when you drink a Fountain.',
     color: '#94a3b8',
   },
   scouts_lantern: {
     id: 'scouts_lantern',
     name: "Scout's Lantern",
     shortDesc: 'Reveal 2 tiles deep',
-    desc: 'Doorway scouting now reveals rooms up to 2 steps away.',
+    desc: 'Doorway scouting reveals rooms up to 2 steps away.',
     color: '#fde047',
   },
   dragonbane: {
@@ -165,19 +168,19 @@ export const TRINKET_DEFS: Record<TrinketId, TrinketDef> = {
     desc: 'Gain +2 Attack against Stone Golems, Shadow Knights, and the Vault Wyrm.',
     color: '#f43f5e',
   },
-  scroll_satchel: {
-    id: 'scroll_satchel',
-    name: 'Scroll Satchel',
-    shortDesc: '+1 Scroll slot + Firebolt',
-    desc: 'Permanently gain +1 Scroll slot and immediately receive a Firebolt scroll.',
-    color: '#c084fc',
-  },
   golden_compass: {
     id: 'golden_compass',
     name: 'Golden Compass',
     shortDesc: 'Reveal Boss & Chests +100◆',
     desc: 'Immediately reveals the Boss Lair and every Locked Chest, plus 100 Treasure.',
     color: '#eab308',
+  },
+  merchant_charm: {
+    id: 'merchant_charm',
+    name: 'Merchant Charm',
+    shortDesc: '+150◆ & Salvage pays +50◆',
+    desc: 'Immediately gain 150 Treasure, and salvaging unwanted gear pays +50◆.',
+    color: '#fbbf24',
   },
 };
 
@@ -304,7 +307,9 @@ export function describeLoot(loot: LootDrop): string {
 }
 
 export const SALVAGE_VALUE = 25;
+export const MERCHANT_SALVAGE_VALUE = 50;
 export const CHEST_SCORE_BONUS = 50;
 export const UNUSED_FOUNTAIN_BONUS = 75;
 export const REMAINING_HP_BONUS = 25;
 export const BOSS_SCORE_BONUS = 500;
+export const UNVISITED_ROOM_BONUS = 35;

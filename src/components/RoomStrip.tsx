@@ -1,12 +1,14 @@
 import React from 'react';
-import { SALVAGE_VALUE, describeLoot } from '../game/content';
+import { describeLoot } from '../game/content';
+import { getSalvageValue } from '../game/engine';
 import type { GameState, TileKey } from '../game/types';
-import { ChestIcon, FountainIcon, ScrollIcon, SwordIcon } from './Icons';
+import { BookIcon, ChestIcon, FountainIcon, ScrollIcon, SwordIcon } from './Icons';
 
 interface RoomStripProps {
   state: GameState;
   onDrinkFountain: () => void;
   onOpenChest: () => void;
+  onOpenBook: () => void;
   onTakeFloorLoot: (tileKey: TileKey, idx: number) => void;
   onSalvageFloorLoot: (tileKey: TileKey, idx: number) => void;
 }
@@ -15,6 +17,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
   state,
   onDrinkFountain,
   onOpenChest,
+  onOpenBook,
   onTakeFloorLoot,
   onSalvageFloorLoot,
 }) => {
@@ -25,16 +28,30 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
 
   const hasActiveFountain = Boolean(tile.fountain?.active);
   const hasClosedChest = Boolean(tile.chest && !tile.chest.opened);
+  const hasUnreadBook = Boolean(tile.book && !tile.book.read);
   const floorLoot = tile.floorLoot;
 
-  if (!hasActiveFountain && !hasClosedChest && floorLoot.length === 0) return null;
+  if (!hasActiveFountain && !hasClosedChest && !hasUnreadBook && floorLoot.length === 0) return null;
 
   const needsHeal = state.hp < state.maxHp;
   const needsBuckler = state.trinkets.includes('iron_buckler') && !state.bucklerReady;
   const canDrink = needsHeal || needsBuckler;
+  const salvageVal = getSalvageValue(state);
 
   return (
     <div className="room-strip" role="region" aria-label="Room actions">
+      {hasUnreadBook && (
+        <div className="room-strip-row">
+          <div className="room-strip-info">
+            <BookIcon unread={true} size={22} />
+            <span className="room-strip-label">Book of Knowledge</span>
+          </div>
+          <button className="room-strip-btn primary" onClick={onOpenBook}>
+            Read
+          </button>
+        </div>
+      )}
+
       {hasActiveFountain && (
         <div className="room-strip-row">
           <div className="room-strip-info">
@@ -96,7 +113,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
                   className="room-strip-btn"
                   onClick={() => onSalvageFloorLoot(tile.key, idx)}
                 >
-                  +{SALVAGE_VALUE}◆
+                  +{salvageVal}◆
                 </button>
               )}
               <button

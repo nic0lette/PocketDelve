@@ -62,12 +62,12 @@ export function getLinkedPortalKeys(tiles: Record<TileKey, Tile>): TileKey[] {
 
 /**
  * Computes shortest safe movement paths (using linked activated portals when shorter,
- * and allowing Vex the Rogue to transit through living monsters via Shadowstep)
+ * and allowing Shadowstep to transit through living monsters)
  * and all reachable living monsters along with their nearest approach safe tile.
  */
-export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'heroId'>): ReachableMap {
-  const { tiles, heroKey, heroId } = state;
-  const canShadowstep = heroId === 'rogue';
+export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'skills'>): ReachableMap {
+  const { tiles, heroKey, skills } = state;
+  const canShadowstep = skills.includes('shadowstep');
   const linkedPortals = getLinkedPortalKeys(tiles);
 
   const safePaths: Record<TileKey, TileKey[]> = { [heroKey]: [heroKey] };
@@ -118,7 +118,7 @@ export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'he
     }
   }
 
-  // Filter out monster tiles from safePaths destination (even Rogue can't STOP on a monster)
+  // Filter out monster tiles from safePaths destination (even Shadowstep can't STOP on a monster)
   const finalSafePaths: Record<TileKey, TileKey[]> = {};
   for (const key of Object.keys(safePaths) as TileKey[]) {
     if (!hasLivingMonster(tiles[key])) {

@@ -7,19 +7,24 @@ export interface Coord {
 
 export type TileKey = `${number},${number}`;
 
-export type HeroId = 'knight' | 'rogue' | 'bloodmage' | 'arcanist';
+export type SkillId =
+  | 'second_wind'
+  | 'shadowstep'
+  | 'blood_pact'
+  | 'spellweave'
+  | 'loaded_die'
+  | 'twin_strike'
+  | 'reroll_ones'
+  | 'high_roller'
+  | 'stalemate_strike'
+  | 'tough_hide';
 
-export interface HeroDef {
-  id: HeroId;
+export interface SkillDef {
+  id: SkillId;
   name: string;
-  title: string;
-  powerName: string;
-  powerDesc: string;
+  shortDesc: string;
+  desc: string;
   color: string;
-  accent: string;
-  maxHp: number;
-  scrollSlots: number;
-  startingScrolls: ScrollKind[];
 }
 
 export interface Weapon {
@@ -48,14 +53,12 @@ export interface ScrollItem {
 }
 
 export type TrinketId =
-  | 'loaded_die'
-  | 'twin_strike'
   | 'vampire_fang'
   | 'iron_buckler'
   | 'scouts_lantern'
   | 'dragonbane'
-  | 'scroll_satchel'
-  | 'golden_compass';
+  | 'golden_compass'
+  | 'merchant_charm';
 
 export interface TrinketDef {
   id: TrinketId;
@@ -105,6 +108,11 @@ export interface ChestData {
   bundle: ChestRewardBundle;
 }
 
+export interface BookData {
+  read: boolean;
+  options: SkillId[];
+}
+
 export interface FountainData {
   active: boolean;
 }
@@ -114,7 +122,7 @@ export interface PortalData {
   label: string;
 }
 
-export type TileKind = 'entrance' | 'corridor' | 'monster' | 'fountain' | 'portal' | 'chest' | 'boss';
+export type TileKind = 'entrance' | 'corridor' | 'monster' | 'fountain' | 'portal' | 'chest' | 'book' | 'boss';
 
 export type Ring = 'inner' | 'mid' | 'outer';
 
@@ -132,6 +140,7 @@ export interface Tile {
   fountain?: FountainData;
   portal?: PortalData;
   chest?: ChestData;
+  book?: BookData;
   floorLoot: LootDrop[];
 }
 
@@ -160,7 +169,9 @@ export interface ActiveCombat {
   rollTotal: number | null;
   appliedBonus: number;
   doublesBonus: number;
+  sixesBonus: number;
   secondWindUsed: boolean;
+  relentlessUsed: boolean;
   charmUsed: boolean;
   bloodPactPaid: boolean;
   outcome: CombatOutcome | null;
@@ -180,6 +191,7 @@ export interface PendingLoot {
 export type ActiveModal =
   | { type: 'none' }
   | { type: 'chest'; tileKey: TileKey }
+  | { type: 'book'; tileKey: TileKey }
   | { type: 'loot_swap'; pending: PendingLoot; overflowQueue: PendingLoot[] }
   | { type: 'rules' };
 
@@ -195,6 +207,9 @@ export interface ScoreBreakdown {
   chestBonus: number;
   unusedFountainBonus: number;
   remainingHpBonus: number;
+  unvisitedRoomBonus: number;
+  roomsVisited: number;
+  totalRooms: number;
   total: number;
 }
 
@@ -202,6 +217,7 @@ export interface RunStats {
   monstersSlain: number;
   fountainsUsed: number;
   chestsOpened: number;
+  booksRead: number;
   fightsLost: number;
   damageTaken: number;
 }
@@ -210,7 +226,7 @@ export interface PersistedStats {
   bestScore: number;
   wins: number;
   runs: number;
-  heroWins: Partial<Record<HeroId, number>>;
+  fewestRoomsWin: number | null;
 }
 
 export type GamePhase = 'title' | 'playing' | 'victory' | 'defeat';
@@ -218,7 +234,6 @@ export type GamePhase = 'title' | 'playing' | 'victory' | 'defeat';
 export interface GameState {
   phase: GamePhase;
   seed: number;
-  heroId: HeroId;
   hp: number;
   maxHp: number;
   weapons: Weapon[];
@@ -226,6 +241,7 @@ export interface GameState {
   scrollSlots: number;
   keys: number;
   treasure: number;
+  skills: SkillId[];
   trinkets: TrinketId[];
   bucklerReady: boolean;
   heroKey: TileKey;

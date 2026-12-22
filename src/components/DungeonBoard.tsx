@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HEROES, SCROLL_DEFS } from '../game/content';
+import { SCROLL_DEFS } from '../game/content';
 import {
   getAllRevealedSafeKeys,
   getMysteryDoorNeighborKeys,
@@ -14,10 +14,11 @@ import {
   type TileKey,
 } from '../game/types';
 import {
+  AdventurerIcon,
+  BookIcon,
   ChestIcon,
   EntranceIcon,
   FountainIcon,
-  HeroIcon,
   MonsterIcon,
   PortalIcon,
 } from './Icons';
@@ -298,7 +299,6 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
     }
   }
 
-  const hero = HEROES[state.heroId];
   const heroPxX = ORIGIN_PX + heroTile.x * STEP + TILE_SIZE / 2 - 19;
   const heroPxY = ORIGIN_PX + heroTile.y * STEP + TILE_SIZE / 2 - 19;
 
@@ -361,6 +361,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
           if (tile.fountain?.active) cls.push('tile-fountain-active');
           if (tile.portal?.activated) cls.push('tile-portal-active');
           if (tile.chest && !tile.chest.opened) cls.push('tile-chest-closed');
+          if (tile.book && !tile.book.read) cls.push('tile-book-unread');
           if (isHeroHere) cls.push('tile-hero-here');
           if (isBlinkTarget) cls.push('tile-blink-target');
           else if (isAttackable) cls.push('tile-attackable');
@@ -373,9 +374,9 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
               monster: tile.monster,
               weapons: state.weapons,
               selectedScrolls: [],
+              skills: state.skills,
               trinkets: state.trinkets,
               bloodPact: false,
-              secondWindAvailable: state.heroId === 'knight',
             });
             const threat = getThreatTier(odds.winPct);
             threatColor = threat.color;
@@ -438,6 +439,13 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                       Portal {tile.portal.label}
                     </span>
                   </>
+                ) : tile.book ? (
+                  <>
+                    <BookIcon unread={!tile.book.read} size={36} />
+                    <span className="tile-label" style={{ color: !tile.book.read ? '#e9d5ff' : undefined }}>
+                      {tile.book.read ? 'Read' : 'Tome'}
+                    </span>
+                  </>
                 ) : tile.chest ? (
                   <>
                     <ChestIcon opened={tile.chest.opened} size={36} />
@@ -470,11 +478,11 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
         <div
           className="hero-token"
           style={{
-            background: hero.color,
+            background: 'linear-gradient(145deg, #e5b869, #b47d2a)',
             transform: `translate3d(${heroPxX}px, ${heroPxY}px, 0)`,
           }}
         >
-          <HeroIcon heroId={state.heroId} size={22} />
+          <AdventurerIcon size={22} />
         </div>
       </div>
 

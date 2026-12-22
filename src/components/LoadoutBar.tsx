@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { HEROES, SCROLL_DEFS, TRINKET_DEFS } from '../game/content';
+import { SCROLL_DEFS, SKILL_DEFS, TRINKET_DEFS } from '../game/content';
 import { getWeaponsAtk } from '../game/odds';
 import type { GameState } from '../game/types';
-import { HeroIcon, KeyIcon, ScrollIcon, SwordIcon } from './Icons';
+import { AdventurerIcon, KeyIcon, ScrollIcon, SwordIcon } from './Icons';
 
 interface LoadoutBarProps {
   state: GameState;
@@ -12,7 +12,6 @@ interface LoadoutBarProps {
 
 export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onToggleBlink }) => {
   const [tip, setTip] = useState<string | null>(null);
-  const hero = HEROES[state.heroId];
   const atk = getWeaponsAtk(state.weapons);
 
   const showTip = (text: string) => {
@@ -31,10 +30,19 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
       <div className="loadout-main">
         <button
           className="hero-chip"
-          onClick={() => showTip(`${hero.name} — ${hero.powerName}: ${hero.powerDesc}`)}
+          onClick={() =>
+            showTip(
+              state.skills.length > 0
+                ? `Adventurer · ${state.skills.length} skill(s) learned`
+                : 'Adventurer · Find Books of Knowledge to learn skills'
+            )
+          }
         >
-          <div className="hero-chip-avatar" style={{ background: hero.color }}>
-            <HeroIcon heroId={state.heroId} size={18} />
+          <div
+            className="hero-chip-avatar"
+            style={{ background: 'linear-gradient(145deg, #e5b869, #b47d2a)' }}
+          >
+            <AdventurerIcon size={17} />
           </div>
           <div style={{ textAlign: 'left' }}>
             <div className="hero-chip-atk">+{atk}</div>
@@ -107,8 +115,21 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
         </div>
       </div>
 
-      {state.trinkets.length > 0 && (
+      {(state.skills.length > 0 || state.trinkets.length > 0) && (
         <div className="trinkets-strip">
+          {state.skills.map((sId) => {
+            const def = SKILL_DEFS[sId];
+            return (
+              <button
+                key={sId}
+                className="trinket-pill skill-pill"
+                onClick={() => showTip(`${def.name} (Skill): ${def.desc}`)}
+              >
+                <span style={{ color: def.color, fontSize: 10, lineHeight: 1 }}>◆</span>
+                <span>{def.name}</span>
+              </button>
+            );
+          })}
           {state.trinkets.map((tId) => {
             const def = TRINKET_DEFS[tId];
             const spentBuckler = tId === 'iron_buckler' && !state.bucklerReady;

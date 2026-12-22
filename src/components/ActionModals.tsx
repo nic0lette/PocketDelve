@@ -1,38 +1,42 @@
 import React from 'react';
 import {
-  SALVAGE_VALUE,
   SCROLL_DEFS,
+  SKILL_DEFS,
   TRINKET_DEFS,
   describeLoot,
 } from '../game/content';
-import type { GameState } from '../game/types';
-import { ChestIcon, ScrollIcon, SwordIcon } from './Icons';
+import { getSalvageValue } from '../game/engine';
+import type { GameState, SkillId } from '../game/types';
+import { BookIcon, ChestIcon, ScrollIcon, SwordIcon } from './Icons';
 
 interface ActionModalsProps {
   state: GameState;
   onChestChoice: (choice: 'trinket' | 'bundle') => void;
+  onChooseBookSkill: (skillId: SkillId) => void;
   onSwapLoot: (slotIndex: number) => void;
   onSalvageLoot: () => void;
   onLeaveLoot: () => void;
   onDismiss: () => void;
   onPlayAgain: () => void;
-  onChangeHero: () => void;
+  onMenu: () => void;
 }
 
 export const ActionModals: React.FC<ActionModalsProps> = ({
   state,
   onChestChoice,
+  onChooseBookSkill,
   onSwapLoot,
   onSalvageLoot,
   onLeaveLoot,
   onDismiss,
   onPlayAgain,
-  onChangeHero,
+  onMenu,
 }) => {
-  // End-of-run cards
   if ((state.phase === 'victory' || state.phase === 'defeat') && !state.combat) {
     const isWin = state.phase === 'victory';
     const score = state.score;
+    const skipped = score ? Math.max(0, score.totalRooms - score.roomsVisited) : 0;
+
     return (
       <div className="sheet-backdrop center">
         <div className="sheet modal-card">
@@ -40,7 +44,10 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             <div style={{ fontSize: 40, marginBottom: 4 }}>{isWin ? '🏆' : '💀'}</div>
             <h2 className="sheet-title">{isWin ? 'Vault Wyrm Slain!' : 'Run Ended'}</h2>
             <div className="sheet-subtitle">
-              {isWin ? 'You conquered the dungeon!' : 'Classic roguelike permadeath — try a new map.'} · Seed {state.seed}
+              {isWin
+                ? `Cleared in ${score?.roomsVisited ?? 0}/${score?.totalRooms ?? 32} rooms`
+                : 'Classic permadeath — try a new map.'}{' '}
+              · Seed {state.seed}
             </div>
           </div>
 
@@ -50,6 +57,12 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
                 <div className="score-row">
                   <span>Boss Slain</span>
                   <strong>+{score.bossBonus}</strong>
+                </div>
+              )}
+              {isWin && (
+                <div className="score-row">
+                  <span>Unvisited Rooms ({skipped})</span>
+                  <strong style={{ color: '#38bdf8' }}>+{score.unvisitedRoomBonus}</strong>
                 </div>
               )}
               <div className="score-row">
@@ -76,8 +89,8 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
           )}
 
           <div className="btn-row">
-            <button className="btn btn-secondary" onClick={onChangeHero}>
-              Change Hero
+            <button className="btn btn-secondary" onClick={onMenu}>
+              Menu
             </button>
             <button className="btn btn-primary" onClick={onPlayAgain}>
               Play Again
@@ -90,6 +103,63 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
 
   const { modal } = state;
   if (modal.type === 'none') return null;
+
+  if (modal.type === 'book') {
+    const tile = state.tiles[modal.tileKey];
+    const book = tile?.book;
+    if (!book || book.read) return null;
+
+    return (
+      <div className="sheet-backdrop" onClick={onDismiss}>
+        <div className="sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="sheet-header">
+            <div className="sheet-title-group">
+              <BookIcon unread={true} size={42} />
+              <div>
+                <h2 className="sheet-title">Book of Knowledge</h2>
+                <div className="sheet-subtitle">Choose 1 skill to shape your run</div>
+              </div>
+            </div>
+            <button className="icon-btn" onClick={onDismiss} aria-label="Close">
+              ×
+            </button>
+          </div>
+
+          {book.options.map((skillId) => {
+            const def = SKILL_DEFS[skillId];
+            return (
+              <button
+                key={skillId}
+                className="choice-card"
+                onClick={() => onChooseBookSkill(skillId)}
+              >
+                <span
+                  style={{
+                    color: def.color,
+                    fontSize: 16,
+                    marginTop: 2,
+                    flexShrink: 0,
+                  }}
+                >
+                  ◆
+                </span>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--gold-soft)' }}>
+                    {def.name}
+                  </div>
+                  <div style={{ fontSize: 13, color: '#e4ddd0', marginTop: 2 }}>{def.desc}</div>
+                </div>
+              </button>
+            );
+          })}
+
+          <button className="btn btn-secondary btn-full" onClick={onDismiss}>
+            Read Later
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (modal.type === 'chest') {
     const tile = state.tiles[modal.tileKey];
@@ -129,7 +199,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             />
             <div>
               <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--gold-soft)' }}>
-                Trinket: {trinket.name}
+                Artifact: {trinket.name}
               </div>
               <div style={{ fontSize: 13, color: '#e4ddd0', marginTop: 2 }}>{trinket.desc}</div>
             </div>
@@ -158,6 +228,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   if (modal.type === 'loot_swap') {
     const { pending } = modal;
     const isWeapon = pending.loot.type === 'weapon';
+    const salvageVal = getSalvageValue(state);
 
     return (
       <div className="sheet-backdrop">
@@ -210,7 +281,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
               Leave on Floor
             </button>
             <button className="btn btn-primary" onClick={onSalvageLoot}>
-              Salvage +{SALVAGE_VALUE}◆
+              Salvage +{salvageVal}◆
             </button>
           </div>
         </div>
@@ -230,19 +301,19 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
           </div>
           <div className="rules-list">
             <div className="rules-item">
-              <strong>Scout & Route:</strong> Entering a tile reveals connected neighbors. Room actions (fountains, chests, dropped loot) appear in a bar above your loadout so you can keep moving freely.
+              <strong>Scout & Route:</strong> Entering a tile reveals connected neighbors. Room actions (books, fountains, chests, dropped loot) appear in a bar above your loadout so you can keep moving freely.
             </div>
             <div className="rules-item">
-              <strong>Combat (2d6 + ATK):</strong> Threat colors show how tough a monster is (blue → green → yellow → orange → red). Beat a monster’s Strength to defeat it outright and drop loot. Stalemate = 0 dmg. Defeat = lose 1 HP (2 from Boss); monsters aren’t weakened between fights. 0 HP ends the run.
+              <strong>Books of Knowledge:</strong> Two tomes sit in the dungeon (one close, one mid-floor). Each offers 1 of 3 skills that shape your build.
+            </div>
+            <div className="rules-item">
+              <strong>Combat (2d6 + ATK):</strong> Threat colors show how tough a monster is (blue → green → yellow → orange → red). Beat its Strength to defeat it outright and drop loot. Stalemate = 0 dmg. Defeat = lose 1 HP (2 from Boss); monsters aren’t weakened between fights. 0 HP ends the run.
             </div>
             <div className="rules-item">
               <strong>Fountains & Portals:</strong> Fountains restore full HP <em>once</em> then dry up. Visiting 2+ Portals links them for 1-tap warping.
             </div>
             <div className="rules-item">
-              <strong>Keys & Chests:</strong> Jailers (Str 8) drop Keys. Locked Chests offer a Passive Trinket or high-tier gear + treasure.
-            </div>
-            <div className="rules-item">
-              <strong>Goal:</strong> Defeat the Vault Wyrm (Str 14) to win. Extra chests, treasure, HP, and unused fountains boost your score!
+              <strong>Efficiency Bonus:</strong> Slay the Vault Wyrm (Str 14) to win. Every <em>unvisited</em> room awards <strong>+35</strong> bonus points—rewarding bold, lean routes!
             </div>
           </div>
           <button className="btn btn-primary btn-full" onClick={onDismiss}>

@@ -296,6 +296,12 @@ button:disabled {
   background: linear-gradient(145deg, #382c1d, #241d15);
 }
 
+.tile-book-unread {
+  border-color: rgba(196, 181, 253, 0.85);
+  background: linear-gradient(145deg, #2d1f47, #1c152e);
+  box-shadow: 0 0 18px rgba(167, 139, 250, 0.34);
+}
+
 .tile-reachable {
   cursor: pointer;
 }
@@ -829,6 +835,12 @@ button:disabled {
 .trinket-pill.dim {
   opacity: 0.45;
   text-decoration: line-through;
+}
+
+.skill-pill {
+  background: rgba(124, 58, 237, 0.16);
+  border-color: rgba(196, 181, 253, 0.45);
+  color: #f3e8ff;
 }
 
 .tooltip-banner {

@@ -4,16 +4,19 @@ import {
   CHEST_SCORE_BONUS,
   REMAINING_HP_BONUS,
   SALVAGE_VALUE,
+  UNVISITED_ROOM_BONUS,
   UNUSED_FOUNTAIN_BONUS,
   makeScroll,
 } from '../content';
 import {
   acceptCombatResult,
   calculateScore,
+  chooseBookSkill,
   closeCombat,
   createInitialState,
   drinkFountain,
   moveToSafeTile,
+  openBookModal,
   openChestChoice,
   openChestModal,
   openCombat,
@@ -25,6 +28,7 @@ import {
 import { generateDungeon } from '../generator';
 import { computeRevealedTiles, getReachableMap } from '../movement';
 import { calculateCombatOdds, getThreatTier } from '../odds';
+import { runSimulationBatch } from '../simulator';
 import {
   DIR_OFFSET,
   DIRECTIONS,
@@ -39,11 +43,10 @@ function fixedRng(...values: number[]) {
   return () => values[idx++ % values.length];
 }
 
-// Converts desired die face (1..6) to rng value
 const dieVal = (face: number) => (face - 1) / 6 + 0.01;
 
 describe('generateDungeon invariants', () => {
-  it('produces valid, symmetric, looped 32-tile floors across 50 seeds', () => {
+  it('produces valid, symmetric, looped 32-tile floors with 2 distinct Books across 50 seeds', () => {
     for (let s = 1000; s < 1050; s++) {
       const { tiles, bossKey } = generateDungeon(s);
       const keys = Object.keys(tiles) as TileKey[];
@@ -53,8 +56,12 @@ describe('generateDungeon invariants', () => {
       let fountainCount = 0;
       let portalCount = 0;
       let chestCount = 0;
+      let bookCount = 0;
+      let innerBook = false;
+      let midBook = false;
       let jailerCount = 0;
       const chestTrinkets = new Set<string>();
+      const bookSkills = new Set<string>();
       let directedEdges = 0;
 
       for (const k of keys) {
@@ -65,6 +72,13 @@ describe('generateDungeon invariants', () => {
         if (t.chest) {
           chestCount += 1;
           chestTrinkets.add(t.chest.trinketId);
+        }
+        if (t.book) {
+          bookCount += 1;
+          expect(t.book.options.length).toBe(3);
+          for (const sk of t.book.options) bookSkills.add(sk);
+          if (t.distance <= 2) innerBook = true;
+          if (t.distance >= 3 && t.distance <= 4) midBook = true;
         }
         if (t.monster?.kind === 'jailer') jailerCount += 1;
 
@@ -87,12 +101,15 @@ describe('generateDungeon invariants', () => {
       expect(portalCount).toBe(3);
       expect(chestCount).toBe(3);
       expect(chestTrinkets.size).toBe(3);
+      expect(bookCount).toBe(2);
+      expect(innerBook).toBe(true);
+      expect(midBook).toBe(true);
+      expect(bookSkills.size).toBe(6);
       expect(jailerCount).toBeGreaterThanOrEqual(chestCount);
 
       const loops = directedEdges / 2 - keys.length + 1;
       expect(loops).toBeGreaterThanOrEqual(7);
 
-      // Verify all 32 tiles are connected from entrance
       const visited = new Set<TileKey>([toTileKey(0, 0)]);
       const queue: TileKey[] = [toTileKey(0, 0)];
       while (queue.length > 0) {
@@ -108,7 +125,6 @@ describe('generateDungeon invariants', () => {
       }
       expect(visited.size).toBe(32);
 
-      // Verify >= 2 weak starter monsters reachable without crossing Str >= 8
       const weak = new Set<TileKey>();
       const seen = new Set<TileKey>([toTileKey(0, 0)]);
       const q: TileKey[] = [toTileKey(0, 0)];
@@ -136,11 +152,10 @@ describe('calculateCombatOdds', () => {
       monster: { strength: 5 },
       weapons: [],
       selectedScrolls: [],
+      skills: [],
       trinkets: [],
       bloodPact: false,
-      secondWindAvailable: false,
     });
-    // Win on 6..12 = 26/36, Tie on 5 = 4/36, Lose on 2..4 = 6/36
     expect(odds.winProb).toBeCloseTo(26 / 36, 6);
     expect(odds.tieProb).toBeCloseTo(4 / 36, 6);
     expect(odds.loseProb).toBeCloseTo(6 / 36, 6);
@@ -153,9 +168,9 @@ describe('calculateCombatOdds', () => {
       monster: { strength: 5 },
       weapons: [],
       selectedScrolls: [],
-      trinkets: ['loaded_die'],
+      skills: ['loaded_die'],
+      trinkets: [],
       bloodPact: false,
-      secondWindAvailable: false,
     });
     expect(odds.winProb).toBeCloseTo(30 / 36, 6);
     expect(odds.tieProb).toBe(0);
@@ -167,21 +182,82 @@ describe('calculateCombatOdds', () => {
       monster: { strength: 6 },
       weapons: [],
       selectedScrolls: [],
+      skills: [],
       trinkets: [],
       bloodPact: false,
-      secondWindAvailable: false,
     });
     const twin = calculateCombatOdds({
       monster: { strength: 6 },
       weapons: [],
       selectedScrolls: [],
-      trinkets: ['twin_strike'],
+      skills: ['twin_strike'],
+      trinkets: [],
       bloodPact: false,
-      secondWindAvailable: false,
     });
-    // (3,3) becomes 8>6 and (2,2) stays 6==6 (tie instead of lose)
-    expect(twin.winProb).toBeGreaterThan(base.winProb);
     expect(twin.winProb - base.winProb).toBeCloseTo(1 / 36, 6);
+  });
+
+  it('reroll_ones (Surefoot) lowers probability of rolling 1s and boosts win odds', () => {
+    const base = calculateCombatOdds({
+      monster: { strength: 7 },
+      weapons: [],
+      selectedScrolls: [],
+      skills: [],
+      trinkets: [],
+      bloodPact: false,
+    });
+    const sure = calculateCombatOdds({
+      monster: { strength: 7 },
+      weapons: [],
+      selectedScrolls: [],
+      skills: ['reroll_ones'],
+      trinkets: [],
+      bloodPact: false,
+    });
+    expect(sure.winProb).toBeGreaterThan(base.winProb);
+    expect(sure.winPct + sure.tiePct + sure.losePct).toBe(100);
+  });
+
+  it('high_roller (Keen Eye) boosts win odds when 6s help cross strength', () => {
+    const base = calculateCombatOdds({
+      monster: { strength: 9 },
+      weapons: [],
+      selectedScrolls: [],
+      skills: [],
+      trinkets: [],
+      bloodPact: false,
+    });
+    const keen = calculateCombatOdds({
+      monster: { strength: 9 },
+      weapons: [],
+      selectedScrolls: [],
+      skills: ['high_roller'],
+      trinkets: [],
+      bloodPact: false,
+    });
+    // Base wins on 10,11,12 (6/36). Keen Eye turns (6,3)=9+1=10 and (3,6)=10 into wins too!
+    expect(keen.winProb - base.winProb).toBeCloseTo(2 / 36, 6);
+  });
+
+  it('stalemate_strike (Relentless) rerolls ties only', () => {
+    const base = calculateCombatOdds({
+      monster: { strength: 7 },
+      weapons: [],
+      selectedScrolls: [],
+      skills: [],
+      trinkets: [],
+      bloodPact: false,
+    });
+    const rel = calculateCombatOdds({
+      monster: { strength: 7 },
+      weapons: [],
+      selectedScrolls: [],
+      skills: ['stalemate_strike'],
+      trinkets: [],
+      bloodPact: false,
+    });
+    expect(rel.winProb).toBeCloseTo(base.winProb + base.tieProb * base.winProb, 6);
+    expect(rel.tieProb).toBeCloseTo(base.tieProb * base.tieProb, 6);
   });
 
   it('dragonbane applies only against Str >= 10', () => {
@@ -189,27 +265,19 @@ describe('calculateCombatOdds', () => {
       monster: { strength: 9 },
       weapons: [],
       selectedScrolls: [],
+      skills: [],
       trinkets: ['dragonbane'],
       bloodPact: false,
-      secondWindAvailable: false,
     });
-    const lowBase = calculateCombatOdds({
-      monster: { strength: 9 },
-      weapons: [],
-      selectedScrolls: [],
-      trinkets: [],
-      bloodPact: false,
-      secondWindAvailable: false,
-    });
-    expect(low.winProb).toBe(lowBase.winProb);
+    expect(low.totalBonus).toBe(0);
 
     const high = calculateCombatOdds({
       monster: { strength: 10 },
       weapons: [],
       selectedScrolls: [],
+      skills: [],
       trinkets: ['dragonbane'],
       bloodPact: false,
-      secondWindAvailable: false,
     });
     expect(high.totalBonus).toBe(2);
   });
@@ -219,17 +287,17 @@ describe('calculateCombatOdds', () => {
       monster: { strength: 8 },
       weapons: [{ id: 'w1', name: 'Dagger', atk: 1, tier: 1 }],
       selectedScrolls: [],
+      skills: [],
       trinkets: [],
       bloodPact: false,
-      secondWindAvailable: false,
     });
     const two = calculateCombatOdds({
       monster: { strength: 8 },
       weapons: [{ id: 'w1', name: 'Dagger', atk: 1, tier: 1 }],
       selectedScrolls: [],
+      skills: ['second_wind'],
       trinkets: [],
       bloodPact: false,
-      secondWindAvailable: true,
     });
     expect(two.winProb).toBeCloseTo(1 - Math.pow(1 - one.winProb, 2), 6);
     expect(two.winPct + two.tiePct + two.losePct).toBe(100);
@@ -246,7 +314,7 @@ describe('calculateCombatOdds', () => {
 
 describe('movement & scouting', () => {
   it('scouts 1 tile deep normally and 2 tiles deep with scouts_lantern', () => {
-    const state = createInitialState('knight', 12345);
+    const state = createInitialState(12345);
     const depth1 = computeRevealedTiles(state.tiles, toTileKey(0, 0), 1);
     const depth2 = computeRevealedTiles(state.tiles, toTileKey(0, 0), 2);
     expect(depth1.length).toBeGreaterThanOrEqual(4);
@@ -254,7 +322,7 @@ describe('movement & scouting', () => {
   });
 
   it('links portals once 2 portals are activated', () => {
-    const state = createInitialState('knight', 12345);
+    const state = createInitialState(12345);
     const portalKeys = (Object.keys(state.tiles) as TileKey[]).filter((k) => state.tiles[k].portal);
     expect(portalKeys.length).toBe(3);
     state.tiles[portalKeys[0]].revealed = true;
@@ -267,52 +335,80 @@ describe('movement & scouting', () => {
     expect(reachable.safePaths[portalKeys[1]]).toBeDefined();
   });
 
-  it('allows Rogue Shadowstep through living monsters, but blocks Knight', () => {
-    const knightState = createInitialState('knight', 12345);
-    // Find a monster tile connected to start that leads to another revealed safe tile
+  it('allows Shadowstep skill through living monsters, but blocks blank-slate adventurer', () => {
+    const baseState = createInitialState(12345);
     const startKey = toTileKey(0, 0);
-    const mKey = (Object.keys(knightState.tiles) as TileKey[]).find(
-      (k) => knightState.tiles[k].distance === 1 && knightState.tiles[k].monster?.alive
+    const mKey = (Object.keys(baseState.tiles) as TileKey[]).find(
+      (k) => baseState.tiles[k].distance === 1 && baseState.tiles[k].monster?.alive
     )!;
     expect(mKey).toBeDefined();
-    // Force reveal a safe neighbor beyond mKey
-    const mTile = knightState.tiles[mKey];
+    const mTile = baseState.tiles[mKey];
     let beyondKey: TileKey | null = null;
     for (const dir of DIRECTIONS) {
       if (!mTile.doors[dir]) continue;
       const nk = toTileKey(mTile.x + DIR_OFFSET[dir].x, mTile.y + DIR_OFFSET[dir].y);
-      if (nk !== startKey && knightState.tiles[nk]) {
-        knightState.tiles[nk].revealed = true;
-        knightState.tiles[nk].monster = undefined;
+      if (nk !== startKey && baseState.tiles[nk]) {
+        baseState.tiles[nk].revealed = true;
+        baseState.tiles[nk].monster = undefined;
         beyondKey = nk;
         break;
       }
     }
     if (!beyondKey) return;
 
-    // Make sure mKey is the only door by closing other paths to beyondKey
-    const kBeyond = knightState.tiles[beyondKey];
+    const kBeyond = baseState.tiles[beyondKey];
     for (const dir of DIRECTIONS) {
       const nk = toTileKey(kBeyond.x + DIR_OFFSET[dir].x, kBeyond.y + DIR_OFFSET[dir].y);
-      if (nk !== mKey && knightState.tiles[nk]) {
+      if (nk !== mKey && baseState.tiles[nk]) {
         kBeyond.doors[dir] = false;
-        knightState.tiles[nk].doors[OPPOSITE_DIR[dir]] = false;
+        baseState.tiles[nk].doors[OPPOSITE_DIR[dir]] = false;
       }
     }
 
-    const knightReach = getReachableMap(knightState);
-    expect(knightReach.safePaths[beyondKey]).toBeUndefined();
+    const normalReach = getReachableMap(baseState);
+    expect(normalReach.safePaths[beyondKey]).toBeUndefined();
 
-    const rogueState: GameState = { ...knightState, heroId: 'rogue' };
-    const rogueReach = getReachableMap(rogueState);
-    expect(rogueReach.safePaths[beyondKey]).toBeDefined();
-    expect(rogueReach.safePaths[mKey]).toBeUndefined(); // Can't stop on a monster
+    const stepState: GameState = { ...baseState, skills: ['shadowstep'] };
+    const stepReach = getReachableMap(stepState);
+    expect(stepReach.safePaths[beyondKey]).toBeDefined();
+    expect(stepReach.safePaths[mKey]).toBeUndefined();
   });
 });
 
-describe('combat, fountains, chests & scoring', () => {
-  it('wins combat, flips loot, and triggers vampire fang healing on Str 9+', () => {
-    let state = createInitialState('knight', 12345);
+describe('books, combat, fountains, chests, scoring & simulator', () => {
+  it('reads a Book of Knowledge without auto-modal on arrival and applies immediate effects', () => {
+    let state = createInitialState(12345);
+    const bookKey = (Object.keys(state.tiles) as TileKey[]).find((k) => state.tiles[k].book)!;
+    state.tiles[bookKey].revealed = true;
+    state.tiles[bookKey].book!.options = ['tough_hide', 'spellweave', 'second_wind'];
+    state.hp = 3;
+
+    state = { ...state, heroKey: bookKey };
+    expect(state.modal.type).toBe('none');
+
+    state = openBookModal(state);
+    expect(state.modal.type).toBe('book');
+    state = chooseBookSkill(state, 'tough_hide');
+    expect(state.skills).toContain('tough_hide');
+    expect(state.maxHp).toBe(6);
+    expect(state.hp).toBe(5);
+    expect(state.tiles[bookKey].book?.read).toBe(true);
+    expect(state.stats.booksRead).toBe(1);
+
+    // Also test spellweave on second book
+    const book2Key = (Object.keys(state.tiles) as TileKey[]).find(
+      (k) => state.tiles[k].book && !state.tiles[k].book!.read
+    )!;
+    state.tiles[book2Key].book!.options = ['spellweave', 'twin_strike', 'high_roller'];
+    state = { ...state, heroKey: book2Key };
+    state = openBookModal(state);
+    state = chooseBookSkill(state, 'spellweave');
+    expect(state.scrollSlots).toBe(4);
+    expect(state.scrolls.length).toBe(2);
+  });
+
+  it('wins combat, drops loot, and triggers vampire fang healing on Str 9+', () => {
+    let state = createInitialState(12345);
     const mKey = (Object.keys(state.tiles) as TileKey[]).find(
       (k) => state.tiles[k].distance === 1 && state.tiles[k].monster?.alive
     )!;
@@ -322,7 +418,6 @@ describe('combat, fountains, chests & scoring', () => {
     state.weapons = [{ id: 'w1', name: 'Mace', atk: 2, tier: 2 }];
 
     state = openCombat(state, mKey);
-    // Roll 5+4+2 = 11 > 9 (win)
     state = rollCombat(state, fixedRng(dieVal(5), dieVal(4)));
     expect(state.combat?.phase).toBe('resolved');
     expect(state.combat?.outcome).toBe('win');
@@ -334,7 +429,7 @@ describe('combat, fountains, chests & scoring', () => {
   });
 
   it('Iron Buckler blocks first lost fight and recharges at a fountain', () => {
-    let state = createInitialState('rogue', 12345);
+    let state = createInitialState(12345);
     const mKey = (Object.keys(state.tiles) as TileKey[]).find(
       (k) => state.tiles[k].distance === 1 && state.tiles[k].monster?.alive
     )!;
@@ -349,7 +444,6 @@ describe('combat, fountains, chests & scoring', () => {
     expect(state.bucklerReady).toBe(false);
     state = closeCombat(state);
 
-    // Move to a fountain without opening a modal, then drink directly from heroKey
     const fKey = (Object.keys(state.tiles) as TileKey[]).find((k) => state.tiles[k].fountain?.active)!;
     state.tiles[fKey].revealed = true;
     state = { ...state, heroKey: fKey };
@@ -361,21 +455,19 @@ describe('combat, fountains, chests & scoring', () => {
   });
 
   it('Lucky Charm is not consumed if first roll already wins, and works on reroll', () => {
-    let state = createInitialState('rogue', 12345);
+    let state = createInitialState(12345);
     const mKey = (Object.keys(state.tiles) as TileKey[]).find(
       (k) => state.tiles[k].distance === 1 && state.tiles[k].monster?.alive
     )!;
     state.tiles[mKey].monster!.strength = 6;
     state.scrolls = [makeScroll('charm', 'c1')];
 
-    // Case 1: win first roll -> charm stays in inventory
     let winRun = openCombat(state, mKey);
     winRun = toggleCombatScroll(winRun, 'c1');
     winRun = rollCombat(winRun, fixedRng(dieVal(6), dieVal(6)));
     expect(winRun.combat?.outcome).toBe('win');
     expect(winRun.scrolls.length).toBe(1);
 
-    // Case 2: lose first roll -> prompt reroll -> reroll consumes charm and wins
     let rerollRun = openCombat(state, mKey);
     rerollRun = toggleCombatScroll(rerollRun, 'c1');
     rerollRun = rollCombat(rerollRun, fixedRng(dieVal(1), dieVal(1)));
@@ -385,9 +477,8 @@ describe('combat, fountains, chests & scoring', () => {
     expect(rerollRun.scrolls.length).toBe(0);
   });
 
-  it('reaches defeat at 0 HP and victory on Boss slay with accurate score', () => {
-    // Defeat test
-    let loseState = createInitialState('rogue', 12345);
+  it('reaches defeat at 0 HP (0 unvisited bonus) and victory on Boss slay with unvisited bonus', () => {
+    let loseState = createInitialState(12345);
     const mKey = (Object.keys(loseState.tiles) as TileKey[]).find(
       (k) => loseState.tiles[k].distance === 1 && loseState.tiles[k].monster?.alive
     )!;
@@ -396,9 +487,10 @@ describe('combat, fountains, chests & scoring', () => {
     loseState = rollCombat(loseState, fixedRng(dieVal(1), dieVal(1)));
     expect(loseState.phase).toBe('defeat');
     expect(loseState.hp).toBe(0);
+    expect(loseState.score?.unvisitedRoomBonus).toBe(0);
 
-    // Victory + Score test
-    let winState = createInitialState('knight', 12345);
+    let winState = createInitialState(12345);
+    winState.skills = ['second_wind'];
     const bossKey = winState.bossKey;
     winState.tiles[bossKey].revealed = true;
     winState.weapons = [
@@ -408,7 +500,6 @@ describe('combat, fountains, chests & scoring', () => {
     winState.stats.chestsOpened = 2;
     winState.treasure = 150;
     winState.hp = 4;
-    // Place hero adjacent to boss
     const bTile = winState.tiles[bossKey];
     const adjDir = DIRECTIONS.find((d) => bTile.doors[d])!;
     const adjKey = toTileKey(bTile.x + DIR_OFFSET[adjDir].x, bTile.y + DIR_OFFSET[adjDir].y);
@@ -417,7 +508,6 @@ describe('combat, fountains, chests & scoring', () => {
     winState.heroKey = adjKey;
 
     winState = openCombat(winState, bossKey);
-    // Roll 5+5+6 = 16 > 14 -> victory!
     winState = rollCombat(winState, fixedRng(dieVal(5), dieVal(5)));
     expect(winState.phase).toBe('victory');
     const expected = calculateScore(winState);
@@ -425,22 +515,27 @@ describe('combat, fountains, chests & scoring', () => {
     expect(expected.chestBonus).toBe(2 * CHEST_SCORE_BONUS);
     expect(expected.unusedFountainBonus).toBe(3 * UNUSED_FOUNTAIN_BONUS);
     expect(expected.remainingHpBonus).toBe(4 * REMAINING_HP_BONUS);
+    expect(expected.unvisitedRoomBonus).toBe(
+      (expected.totalRooms - expected.roomsVisited) * UNVISITED_ROOM_BONUS
+    );
     expect(winState.score?.total).toBe(expected.total);
-    // Also verify Sir Rowan accept flow doesn't crash on non-win
-    let rowan = createInitialState('knight', 12345);
-    const rmKey = (Object.keys(rowan.tiles) as TileKey[]).find(
-      (k) => rowan.tiles[k].distance === 1 && rowan.tiles[k].monster?.alive
+
+    // Second Wind accept flow
+    let sw = createInitialState(12345);
+    sw.skills = ['second_wind'];
+    const rmKey = (Object.keys(sw.tiles) as TileKey[]).find(
+      (k) => sw.tiles[k].distance === 1 && sw.tiles[k].monster?.alive
     )!;
-    rowan = openCombat(rowan, rmKey);
-    rowan = rollCombat(rowan, fixedRng(dieVal(1), dieVal(1)));
-    expect(rowan.combat?.phase).toBe('await_reroll');
-    rowan = acceptCombatResult(rowan);
-    expect(rowan.combat?.phase).toBe('resolved');
-    expect(rowan.combat?.outcome).toBe('lose');
+    sw = openCombat(sw, rmKey);
+    sw = rollCombat(sw, fixedRng(dieVal(1), dieVal(1)));
+    expect(sw.combat?.phase).toBe('await_reroll');
+    sw = acceptCombatResult(sw);
+    expect(sw.combat?.phase).toBe('resolved');
+    expect(sw.combat?.outcome).toBe('lose');
   });
 
   it('drops loot on floor instead of blocking when winning with full slots, and allows salvage', () => {
-    let state = createInitialState('knight', 12345);
+    let state = createInitialState(12345);
     const mKey = (Object.keys(state.tiles) as TileKey[]).find(
       (k) => state.tiles[k].distance === 1 && state.tiles[k].monster?.alive
     )!;
@@ -467,14 +562,11 @@ describe('combat, fountains, chests & scoring', () => {
   });
 
   it('opens a locked chest without auto-modal on arrival and spends 1 key', () => {
-    let state = createInitialState('knight', 12345);
+    let state = createInitialState(12345);
     const chestKey = (Object.keys(state.tiles) as TileKey[]).find((k) => state.tiles[k].chest)!;
     state.tiles[chestKey].revealed = true;
     state.keys = 1;
-    state = moveToSafeTile(
-      { ...state, heroKey: chestKey },
-      chestKey
-    );
+    state = moveToSafeTile({ ...state, heroKey: chestKey }, chestKey);
     expect(state.modal.type).toBe('none');
     state = openChestModal(state);
     expect(state.modal.type).toBe('chest');
@@ -483,5 +575,15 @@ describe('combat, fountains, chests & scoring', () => {
     expect(state.trinkets.length).toBe(1);
     expect(state.tiles[chestKey].chest?.opened).toBe(true);
     expect(state.stats.chestsOpened).toBe(1);
+  });
+
+  it('headless simulator completes 30 runs cleanly across cautious & rush bots', () => {
+    const seeds = Array.from({ length: 30 }, (_, i) => 5000 + i);
+    const cautious = runSimulationBatch(seeds, 'cautious');
+    const rush = runSimulationBatch(seeds, 'rush');
+    expect(cautious.runs).toBe(30);
+    expect(rush.runs).toBe(30);
+    expect(cautious.timeouts).toBe(0);
+    expect(rush.timeouts).toBe(0);
   });
 });

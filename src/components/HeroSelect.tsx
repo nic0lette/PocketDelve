@@ -1,30 +1,44 @@
 import React, { useState } from 'react';
-import { HERO_LIST } from '../game/content';
-import type { HeroId, PersistedStats } from '../game/types';
-import { HeroIcon } from './Icons';
+import type { PersistedStats } from '../game/types';
+import { AdventurerIcon, BookIcon, EntranceIcon, FountainIcon } from './Icons';
 
 interface HeroSelectProps {
   stats: PersistedStats;
-  onStart: (heroId: HeroId, seed?: number) => void;
+  onStart: (seed?: number) => void;
 }
 
 export const HeroSelect: React.FC<HeroSelectProps> = ({ stats, onStart }) => {
-  const [selected, setSelected] = useState<HeroId>('knight');
   const [showSeed, setShowSeed] = useState(false);
   const [seedText, setSeedText] = useState('');
 
   const handleStart = () => {
     const parsed = parseInt(seedText.trim(), 10);
-    onStart(selected, Number.isFinite(parsed) && parsed > 0 ? parsed : undefined);
+    onStart(Number.isFinite(parsed) && parsed > 0 ? parsed : undefined);
   };
 
   return (
-    <div className="title-screen">
+    <div className="title-screen" style={{ justifyContent: 'center' }}>
       <div className="title-header">
         <span className="title-badge">Single-Floor Tabletop Roguelike</span>
+        <div
+          style={{
+            width: 58,
+            height: 58,
+            borderRadius: '50%',
+            background: 'linear-gradient(145deg, #e5b869, #b47d2a)',
+            border: '2.5px solid #fff7e6',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            margin: '6px auto 12px',
+            boxShadow: '0 8px 26px rgba(229, 184, 105, 0.35)',
+          }}
+        >
+          <AdventurerIcon size={30} />
+        </div>
         <h1 className="title-h1">Pocket Delve</h1>
         <p className="title-sub">
-          Scout rooms, push your luck on one-use fountains, slay the Vault Wyrm.
+          Start blank. Shape your run with what you find.
         </p>
         {(stats.bestScore > 0 || stats.wins > 0) && (
           <div className="best-strip">
@@ -33,42 +47,35 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({ stats, onStart }) => {
             <span>
               Wins: {stats.wins}/{stats.runs}
             </span>
+            {stats.fewestRoomsWin !== null && (
+              <>
+                <span>•</span>
+                <span>Leanest: {stats.fewestRoomsWin} rooms</span>
+              </>
+            )}
           </div>
         )}
       </div>
 
-      <div className="hero-grid" role="radiogroup" aria-label="Choose hero">
-        {HERO_LIST.map((hero) => {
-          const isSelected = selected === hero.id;
-          const wins = stats.heroWins[hero.id] ?? 0;
-          return (
-            <button
-              key={hero.id}
-              className={`hero-card ${isSelected ? 'selected' : ''}`}
-              onClick={() => setSelected(hero.id)}
-              role="radio"
-              aria-checked={isSelected}
-            >
-              <div className="hero-card-icon" style={{ background: hero.color }}>
-                <HeroIcon heroId={hero.id} size={26} />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="hero-card-name">
-                  <span>{hero.name}</span>
-                  {wins > 0 && (
-                    <span style={{ fontSize: 12, color: '#facc15' }} title={`${wins} win(s)`}>
-                      ★ {wins}
-                    </span>
-                  )}
-                </div>
-                <div className="hero-card-role">
-                  {hero.title} · {hero.powerName}
-                </div>
-                <div className="hero-card-power">{hero.powerDesc}</div>
-              </div>
-            </button>
-          );
-        })}
+      <div className="rules-list" style={{ marginBottom: 18 }}>
+        <div className="rules-item" style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+          <EntranceIcon size={26} />
+          <span>
+            <strong>Scout doorways</strong> — peek ahead to dodge tough rooms and keep your route lean for bonus points.
+          </span>
+        </div>
+        <div className="rules-item" style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+          <BookIcon unread={true} size={26} />
+          <span>
+            <strong>2 Books of Knowledge</strong> — each offers 1 of 3 skills that define your build mid-run.
+          </span>
+        </div>
+        <div className="rules-item" style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+          <FountainIcon active={true} size={26} />
+          <span>
+            <strong>One-use fountains</strong> — push your luck before spending them, then slay the Vault Wyrm.
+          </span>
+        </div>
       </div>
 
       <button className="btn btn-primary btn-full" onClick={handleStart}>

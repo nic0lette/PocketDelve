@@ -1,4 +1,4 @@
-import type { CombatOdds, Monster, ScrollItem, TrinketId, Weapon } from './types';
+import type { CombatOdds, Monster, ScrollItem, SkillId, TrinketId, Weapon } from './types';
 import { SCROLL_DEFS } from './content';
 
 export type ThreatTier = 'safe' | 'favored' | 'even' | 'risky' | 'deadly';
@@ -21,16 +21,20 @@ export interface CombatOddsParams {
   monster: Pick<Monster, 'strength'>;
   weapons: readonly Weapon[];
   selectedScrolls: readonly ScrollItem[];
+  skills: readonly SkillId[];
   trinkets: readonly TrinketId[];
   bloodPact: boolean;
-  secondWindAvailable: boolean;
+  secondWindUsed?: boolean;
+  relentlessUsed?: boolean;
 }
 
 export function getWeaponsAtk(weapons: readonly Weapon[]): number {
   return weapons.reduce((sum, w) => sum + w.atk, 0);
 }
 
-export function calculateBaseBonus(params: Omit<CombatOddsParams, 'secondWindAvailable'>): number {
+export function calculateBaseBonus(
+  params: Pick<CombatOddsParams, 'monster' | 'weapons' | 'selectedScrolls' | 'trinkets' | 'bloodPact'>
+): number {
   let bonus = getWeaponsAtk(params.weapons);
   for (const s of params.selectedScrolls) {
     const def = SCROLL_DEFS[s.kind];
@@ -46,7 +50,7 @@ export function calculateBaseBonus(params: Omit<CombatOddsParams, 'secondWindAva
 function normalizePercentages(winProb: number, tieProb: number, loseProb: number): [number, number, number] {
   const raw = [winProb * 100, tieProb * 100, loseProb * 100];
   const floored = raw.map((v) => Math.floor(v));
-  let remainder = 100 - (floored[0] + floored[1] + floored[2]);
+  const remainder = 100 - (floored[0] + floored[1] + floored[2]);
   const order = [0, 1, 2].sort((a, b) => raw[b] - floored[b] - (raw[a] - floored[a]));
   for (let i = 0; i < remainder; i++) {
     floored[order[i % 3]] += 1;
@@ -54,73 +58,135 @@ function normalizePercentages(winProb: number, tieProb: number, loseProb: number
   return [floored[0], floored[1], floored[2]];
 }
 
+/**
+ * Exact recursive evaluation of reroll resources:
+ * - generalRerolls: can reroll on any non-win (tie or lose)
+ * - tieRerollAvailable: free reroll available only on a tie (Relentless)
+ * Player uses free tie reroll on a tie first (saving general rerolls when possible),
+ * and uses general rerolls on losses or remaining ties.
+ */
+function evalRerolls(
+  pWin: number,
+  pTie: number,
+  pLose: number,
+  generalRerolls: number,
+  tieRerollAvailable: boolean
+): [number, number, number] {
+  if (generalRerolls <= 0 && !tieRerollAvailable) {
+    return [pWin, pTie, pLose];
+  }
+
+  // On win: stop immediately
+  let w = pWin;
+  let t = 0;
+  let l = 0;
+
+  // On tie: spend tieReroll first if available; else spend a general reroll if available
+  if (pTie > 0) {
+    if (tieRerollAvailable) {
+      const [rw, rt, rl] = evalRerolls(pWin, pTie, pLose, generalRerolls, false);
+      w += pTie * rw;
+      t += pTie * rt;
+      l += pTie * rl;
+    } else if (generalRerolls > 0) {
+      const [rw, rt, rl] = evalRerolls(pWin, pTie, pLose, generalRerolls - 1, false);
+      w += pTie * rw;
+      t += pTie * rt;
+      l += pTie * rl;
+    } else {
+      t += pTie;
+    }
+  }
+
+  // On lose: spend a general reroll if available
+  if (pLose > 0) {
+    if (generalRerolls > 0) {
+      const [rw, rt, rl] = evalRerolls(pWin, pTie, pLose, generalRerolls - 1, tieRerollAvailable);
+      w += pLose * rw;
+      t += pLose * rt;
+      l += pLose * rl;
+    } else {
+      l += pLose;
+    }
+  }
+
+  return [w, t, l];
+}
+
 export function calculateCombatOdds(params: CombatOddsParams): CombatOdds {
-  const hasLoadedDie = params.trinkets.includes('loaded_die');
-  const hasTwinStrike = params.trinkets.includes('twin_strike');
+  const hasLoadedDie = params.skills.includes('loaded_die');
+  const hasTwinStrike = params.skills.includes('twin_strike');
+  const hasSurefoot = params.skills.includes('reroll_ones');
+  const hasKeenEye = params.skills.includes('high_roller');
   const totalBonus = calculateBaseBonus(params);
   const strength = params.monster.strength;
 
-  let wins = 0;
-  let ties = 0;
-  let losses = 0;
+  // Exact single-die probabilities (Surefoot rerolls a 1 once automatically)
+  const dieProb = (face: number): number => {
+    if (!hasSurefoot) return 1 / 6;
+    return face === 1 ? 1 / 36 : 7 / 36;
+  };
+
+  let pWin1 = 0;
+  let pTie1 = 0;
+  let pLose1 = 0;
   let minRollNeeded: number | null = null;
+  let possibleWinOutcomes = 0;
+  let possibleTieOutcomes = 0;
 
   for (let d1 = 1; d1 <= 6; d1++) {
     for (let d2 = 1; d2 <= 6; d2++) {
+      const prob = dieProb(d1) * dieProb(d2);
       const diceSum = d1 + d2;
       const doublesBonus = hasTwinStrike && d1 === d2 ? 2 : 0;
-      const total = diceSum + totalBonus + doublesBonus;
+      const sixesBonus = hasKeenEye ? (d1 === 6 ? 1 : 0) + (d2 === 6 ? 1 : 0) : 0;
+      const total = diceSum + totalBonus + doublesBonus + sixesBonus;
       const isWin = hasLoadedDie ? total >= strength : total > strength;
       const isTie = !hasLoadedDie && total === strength;
 
       if (isWin) {
-        wins += 1;
-        if (doublesBonus === 0 && (minRollNeeded === null || diceSum < minRollNeeded)) {
+        pWin1 += prob;
+        possibleWinOutcomes += 1;
+        if (doublesBonus === 0 && sixesBonus === 0 && (minRollNeeded === null || diceSum < minRollNeeded)) {
           minRollNeeded = diceSum;
         }
       } else if (isTie) {
-        ties += 1;
+        pTie1 += prob;
+        possibleTieOutcomes += 1;
       } else {
-        losses += 1;
+        pLose1 += prob;
       }
     }
   }
 
-  // Fallback min roll needed if only doubles won
-  if (minRollNeeded === null && wins > 0) {
+  // Fallback min roll needed if only bonus-triggered rolls won
+  if (minRollNeeded === null && possibleWinOutcomes > 0) {
     for (let d1 = 1; d1 <= 6; d1++) {
-      const total = d1 * 2 + totalBonus + (hasTwinStrike ? 2 : 0);
-      const isWin = hasLoadedDie ? total >= strength : total > strength;
-      if (isWin) {
-        minRollNeeded = d1 * 2;
-        break;
+      for (let d2 = 1; d2 <= 6; d2++) {
+        const doublesBonus = hasTwinStrike && d1 === d2 ? 2 : 0;
+        const sixesBonus = hasKeenEye ? (d1 === 6 ? 1 : 0) + (d2 === 6 ? 1 : 0) : 0;
+        const total = d1 + d2 + totalBonus + doublesBonus + sixesBonus;
+        const isWin = hasLoadedDie ? total >= strength : total > strength;
+        if (isWin && (minRollNeeded === null || d1 + d2 < minRollNeeded)) {
+          minRollNeeded = d1 + d2;
+        }
       }
     }
   }
 
-  const pWin1 = wins / 36;
-  const pTie1 = ties / 36;
-  const pLose1 = losses / 36;
-  const pNonWin1 = 1 - pWin1;
-
+  const secondWindAvailable = params.skills.includes('second_wind') && !params.secondWindUsed;
   const charmRerolls = params.selectedScrolls.filter((s) => s.kind === 'charm').length;
-  const totalRerolls = (params.secondWindAvailable ? 1 : 0) + charmRerolls;
+  const generalRerolls = (secondWindAvailable ? 1 : 0) + charmRerolls;
+  const tieRerollAvailable =
+    params.skills.includes('stalemate_strike') && !params.relentlessUsed && !hasLoadedDie;
 
-  // Player only rerolls if the previous roll was NOT a win.
-  // So after (1 + totalRerolls) attempts:
-  //   P(win)  = 1 - P(nonWin)^attempts
-  //   P(tie)  = P(nonWin)^(attempts - 1) * P(tie1)
-  //   P(lose) = P(nonWin)^(attempts - 1) * P(lose1)
-  let winProb = pWin1;
-  let tieProb = pTie1;
-  let loseProb = pLose1;
-
-  if (totalRerolls > 0) {
-    const failBeforeLast = Math.pow(pNonWin1, totalRerolls);
-    winProb = 1 - failBeforeLast * pNonWin1;
-    tieProb = failBeforeLast * pTie1;
-    loseProb = failBeforeLast * pLose1;
-  }
+  const [winProb, tieProb, loseProb] = evalRerolls(
+    pWin1,
+    pTie1,
+    pLose1,
+    generalRerolls,
+    tieRerollAvailable
+  );
 
   const [winPct, tiePct, losePct] = normalizePercentages(winProb, tieProb, loseProb);
 
@@ -133,7 +199,7 @@ export function calculateCombatOdds(params: CombatOddsParams): CombatOdds {
     losePct,
     totalBonus,
     minRollNeeded,
-    guaranteedWin: wins === 36,
-    guaranteedLoss: wins === 0 && ties === 0,
+    guaranteedWin: possibleWinOutcomes === 36,
+    guaranteedLoss: possibleWinOutcomes === 0 && possibleTieOutcomes === 0,
   };
 }

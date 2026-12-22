@@ -9,6 +9,7 @@ import { TopBar } from './components/TopBar';
 import {
   acceptCombatResult,
   cancelBlinkMode,
+  chooseBookSkill,
   closeCombat,
   createInitialState,
   dismissModal,
@@ -18,6 +19,7 @@ import {
   leaveLootOnFloor,
   loadPersistedStats,
   moveToSafeTile,
+  openBookModal,
   openChestChoice,
   openChestModal,
   openCombat,
@@ -38,7 +40,6 @@ import {
   toTileKey,
   type Direction,
   type GameState,
-  type HeroId,
   type PersistedStats,
 } from './game/types';
 
@@ -58,7 +59,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Brief screen shake when losing a fight
   const combatPhase = state?.combat?.phase;
   const combatOutcome = state?.combat?.outcome;
   const fightsLost = state?.stats.fightsLost ?? 0;
@@ -90,7 +90,11 @@ export const App: React.FC = () => {
     if ((state.phase === 'victory' || state.phase === 'defeat') && state.score) {
       if (recordedSeedRef.current !== state.seed) {
         recordedSeedRef.current = state.seed;
-        const updated = recordRunResult(state.heroId, state.phase === 'victory', state.score.total);
+        const updated = recordRunResult(
+          state.phase === 'victory',
+          state.score.total,
+          state.score.roomsVisited
+        );
         setPersisted(updated);
       }
     }
@@ -141,11 +145,11 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [state]);
 
-  const startRun = (heroId: HeroId, seed?: number) => {
+  const startRun = (seed?: number) => {
     recordedSeedRef.current = null;
     lastShakeLossRef.current = 0;
     setShaking(false);
-    setState(createInitialState(heroId, seed));
+    setState(createInitialState(seed));
   };
 
   if (!state) {
@@ -185,6 +189,7 @@ export const App: React.FC = () => {
         state={state}
         onDrinkFountain={() => setState((prev) => (prev ? drinkFountain(prev) : prev))}
         onOpenChest={() => setState((prev) => (prev ? openChestModal(prev) : prev))}
+        onOpenBook={() => setState((prev) => (prev ? openBookModal(prev) : prev))}
         onTakeFloorLoot={(tileKey, idx) =>
           setState((prev) => (prev ? pickUpFloorLoot(prev, tileKey, idx) : prev))
         }
@@ -212,12 +217,15 @@ export const App: React.FC = () => {
       <ActionModals
         state={state}
         onChestChoice={(choice) => setState((prev) => (prev ? openChestChoice(prev, choice) : prev))}
+        onChooseBookSkill={(skillId) =>
+          setState((prev) => (prev ? chooseBookSkill(prev, skillId) : prev))
+        }
         onSwapLoot={(idx) => setState((prev) => (prev ? equipOrSwapLoot(prev, idx) : prev))}
         onSalvageLoot={() => setState((prev) => (prev ? salvageLoot(prev) : prev))}
         onLeaveLoot={() => setState((prev) => (prev ? leaveLootOnFloor(prev) : prev))}
         onDismiss={() => setState((prev) => (prev ? dismissModal(prev) : prev))}
-        onPlayAgain={() => startRun(state.heroId)}
-        onChangeHero={() => setState(null)}
+        onPlayAgain={() => startRun()}
+        onMenu={() => setState(null)}
       />
     </div>
   );

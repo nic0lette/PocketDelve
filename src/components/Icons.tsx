@@ -1,5 +1,5 @@
 import React from 'react';
-import type { HeroId, MonsterKind, ScrollKind } from '../game/types';
+import type { MonsterKind, ScrollKind } from '../game/types';
 
 export const HeartIcon: React.FC<{ filled: boolean; size?: number }> = ({ filled, size = 18 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
@@ -64,6 +64,25 @@ export const ChestIcon: React.FC<{ opened: boolean; size?: number }> = ({ opened
   </svg>
 );
 
+export const BookIcon: React.FC<{ unread: boolean; size?: number }> = ({ unread, size = 34 }) => (
+  <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
+    {unread ? (
+      <>
+        <path d="M6 12c4-2 10-1 14 2 4-3 10-4 14-2v19c-4-2-10-1-14 2-4-3-10-4-14-2V12z" fill="#4c1d95" stroke="#e9d5ff" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M20 14v19" stroke="#fde68a" strokeWidth="2" />
+        <path d="M10 18l6 1M10 23l6 1M24 19l6-1M24 24l6-1" stroke="#f3e8ff" strokeWidth="1.8" strokeLinecap="round" />
+        <circle cx="20" cy="9" r="2.2" fill="#fde047" />
+      </>
+    ) : (
+      <>
+        <rect x="10" y="9" width="20" height="23" rx="3" fill="#2e2937" stroke="#645c72" strokeWidth="2" />
+        <path d="M14 9v23" stroke="#645c72" strokeWidth="1.8" />
+        <path d="M18 16h8M18 21h6" stroke="#645c72" strokeWidth="1.8" strokeLinecap="round" />
+      </>
+    )}
+  </svg>
+);
+
 export const EntranceIcon: React.FC<{ size?: number }> = ({ size = 30 }) => (
   <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
     <path d="M8 29V15a10 10 0 0120 0v14" stroke="#e5b869" strokeWidth="2.4" fill="rgba(229,184,105,0.12)" />
@@ -71,38 +90,12 @@ export const EntranceIcon: React.FC<{ size?: number }> = ({ size = 30 }) => (
   </svg>
 );
 
-export const HeroIcon: React.FC<{ heroId: HeroId; size?: number }> = ({ heroId, size = 22 }) => {
-  switch (heroId) {
-    case 'knight':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 3L5 6v6c0 4.8 3 8.1 7 9.5 4-1.4 7-4.7 7-9.5V6l-7-3z" fill="#eff6ff" stroke="#1e3a8a" strokeWidth="1.6" />
-          <path d="M12 6v12M8 10h8" stroke="#2563eb" strokeWidth="2.2" strokeLinecap="round" />
-        </svg>
-      );
-    case 'rogue':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 3c-4 0-7 3.5-7 8 0 3 2 5 3 8h8c1-3 3-5 3-8 0-4.5-3-8-7-8z" fill="#064e3b" stroke="#ecfdf5" strokeWidth="1.6" />
-          <circle cx="9.5" cy="11.5" r="1.4" fill="#6ee7b7" />
-          <circle cx="14.5" cy="11.5" r="1.4" fill="#6ee7b7" />
-        </svg>
-      );
-    case 'bloodmage':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 3c0 0-6.5 7.4-6.5 12a6.5 6.5 0 0013 0C18.5 10.4 12 3 12 3z" fill="#fee2e2" stroke="#991b1b" strokeWidth="1.7" />
-          <path d="M9.5 15.5a2.8 2.8 0 003 2.5" stroke="#dc2626" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      );
-    case 'arcanist':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 3l2.3 6.2L21 11.5l-6.7 2.3L12 20l-2.3-6.2L3 11.5l6.7-2.3L12 3z" fill="#f3e8ff" stroke="#581c87" strokeWidth="1.5" />
-        </svg>
-      );
-  }
-};
+export const AdventurerIcon: React.FC<{ size?: number }> = ({ size = 22 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 3l3.2 7.5L21 12l-5.8 2.2L12 21l-3.2-6.8L3 12l5.8-1.5L12 3z" fill="#fff7e6" stroke="#422006" strokeWidth="1.4" strokeLinejoin="round" />
+    <circle cx="12" cy="12" r="2.2" fill="#d97706" />
+  </svg>
+);
 
 export const ScrollIcon: React.FC<{ kind: ScrollKind; size?: number }> = ({ kind, size = 18 }) => {
   const color =

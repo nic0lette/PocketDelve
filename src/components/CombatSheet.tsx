@@ -9,7 +9,7 @@ interface CombatSheetProps {
   onToggleScroll: (scrollId: string) => void;
   onToggleBloodPact: () => void;
   onRoll: () => void;
-  onReroll: (source: 'second_wind' | 'charm') => void;
+  onReroll: (source: 'second_wind' | 'charm' | 'relentless') => void;
   onAcceptResult: () => void;
   onClose: () => void;
 }
@@ -54,17 +54,20 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
       monster,
       weapons: state.weapons,
       selectedScrolls,
+      skills: state.skills,
       trinkets: state.trinkets,
       bloodPact: combat.bloodPact,
-      secondWindAvailable: state.heroId === 'knight' && !combat.secondWindUsed,
+      secondWindUsed: combat.secondWindUsed,
+      relentlessUsed: combat.relentlessUsed,
     });
-  }, [monster, combat, state.weapons, selectedScrolls, state.trinkets, state.heroId]);
+  }, [monster, combat, state.weapons, selectedScrolls, state.skills, state.trinkets]);
 
   if (!combat || !monster || !odds) return null;
 
   const threat = getThreatTier(odds.winPct);
+  const hasBloodPact = state.skills.includes('blood_pact');
   const hasActiveReroll =
-    (state.heroId === 'knight' && !combat.secondWindUsed) ||
+    (state.skills.includes('second_wind') && !combat.secondWindUsed) ||
     selectedScrolls.some((s) => s.kind === 'charm');
 
   const triggerRoll = () => {
@@ -75,7 +78,7 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
     }, 340);
   };
 
-  const triggerReroll = (source: 'second_wind' | 'charm') => {
+  const triggerReroll = (source: 'second_wind' | 'charm' | 'relentless') => {
     setRollingAnim(true);
     window.setTimeout(() => {
       setRollingAnim(false);
@@ -84,7 +87,9 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
   };
 
   const canSecondWind =
-    state.heroId === 'knight' && !combat.secondWindUsed && combat.outcome !== 'win';
+    state.skills.includes('second_wind') && !combat.secondWindUsed && combat.outcome !== 'win';
+  const canRelentless =
+    state.skills.includes('stalemate_strike') && !combat.relentlessUsed && combat.outcome === 'tie';
   const availableCharm =
     combat.outcome !== 'win' &&
     combat.selectedScrollIds.some((id) => state.scrolls.find((s) => s.id === id)?.kind === 'charm');
@@ -145,10 +150,10 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
           </div>
         )}
 
-        {/* Scroll & Hero Power Toggles */}
-        {combat.phase === 'preview' && (combatScrolls.length > 0 || state.heroId === 'bloodmage') && (
+        {/* Scroll & Skill Toggles */}
+        {combat.phase === 'preview' && (combatScrolls.length > 0 || hasBloodPact) && (
           <div className="toggles-list">
-            {state.heroId === 'bloodmage' && (
+            {hasBloodPact && (
               <button
                 className={`toggle-chip blood ${combat.bloodPact ? 'active' : ''}`}
                 disabled={!combat.bloodPact && state.hp <= 1}
@@ -183,14 +188,16 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
               <div className="dice-math">
                 <span>
                   {combat.dice[0] + combat.dice[1]} + {combat.appliedBonus}
-                  {combat.doublesBonus > 0 ? ` + ${combat.doublesBonus}` : ''} ={' '}
+                  {combat.doublesBonus > 0 ? ` + ${combat.doublesBonus}` : ''}
+                  {combat.sixesBonus > 0 ? ` + ${combat.sixesBonus}` : ''} ={' '}
                   <strong style={{ color: 'var(--gold-soft)', fontSize: 18 }}>
                     {combat.rollTotal}
                   </strong>
                 </span>
                 <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   vs Strength {monster.strength}
-                  {combat.doublesBonus > 0 ? ' (Twin Strike!)' : ''}
+                  {combat.doublesBonus > 0 ? ' · Doubles!' : ''}
+                  {combat.sixesBonus > 0 ? ' · Keen Eye!' : ''}
                 </span>
               </div>
             )}
@@ -205,6 +212,11 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
               Reroll both dice?
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {canRelentless && (
+                <button className="btn btn-primary btn-full" onClick={() => triggerReroll('relentless')}>
+                  Relentless — Reroll Stalemate
+                </button>
+              )}
               {canSecondWind && (
                 <button className="btn btn-primary btn-full" onClick={() => triggerReroll('second_wind')}>
                   Second Wind — Reroll Both Dice

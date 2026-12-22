@@ -1,4 +1,5 @@
 import {
+  ALL_SKILL_IDS,
   ALL_TRINKET_IDS,
   createChestBundle,
   createMonster,
@@ -291,7 +292,62 @@ function tryGenerateOnce(seed: number): { tiles: Record<TileKey, Tile>; bossKey:
     used.add(chosen);
   }
 
-  // Remaining tiles for monsters & empty corridors (32 - 1 - 1 - 3 - 3 - 3 = 21 tiles)
+  // 5. Place 2 Books of Knowledge (1 Inner Ring, 1 Mid Ring, 6 unique skills total)
+  const bookSkillPool = shuffle(rng, ALL_SKILL_IDS).slice(0, 6);
+  const bookKeys: TileKey[] = [];
+
+  const innerBookCandidates = shuffle(
+    rng,
+    nonStartKeys.filter(
+      (k) =>
+        !used.has(k) &&
+        tiles[k].distance === 2 &&
+        !areAdjacent(tiles[k], tiles[bossKey])
+    )
+  );
+  const innerBookFallback = shuffle(
+    rng,
+    nonStartKeys.filter(
+      (k) =>
+        !used.has(k) &&
+        tiles[k].distance === 1 &&
+        !areAdjacent(tiles[k], tiles[bossKey])
+    )
+  );
+  const book1Key = innerBookCandidates[0] ?? innerBookFallback[0];
+  if (!book1Key) return null;
+  tiles[book1Key].kind = 'book';
+  tiles[book1Key].book = { read: false, options: bookSkillPool.slice(0, 3) };
+  bookKeys.push(book1Key);
+  used.add(book1Key);
+
+  const midBookCandidates = shuffle(
+    rng,
+    nonStartKeys.filter(
+      (k) =>
+        !used.has(k) &&
+        (tiles[k].distance === 3 || tiles[k].distance === 4) &&
+        !hasNeighborInSet(tiles[k], bookKeys, tiles) &&
+        !areAdjacent(tiles[k], tiles[bossKey])
+    )
+  );
+  const midBookFallback = shuffle(
+    rng,
+    nonStartKeys.filter(
+      (k) =>
+        !used.has(k) &&
+        tiles[k].distance >= 3 &&
+        !areAdjacent(tiles[k], tiles[bossKey])
+    )
+  );
+  const book2Key = midBookCandidates[0] ?? midBookFallback[0];
+  if (!book2Key) return null;
+  tiles[book2Key].kind = 'book';
+  tiles[book2Key].book = { read: false, options: bookSkillPool.slice(3, 6) };
+  bookKeys.push(book2Key);
+  used.add(book2Key);
+
+  // Remaining tiles for monsters & empty corridors (32 - 1 - 1 - 3 - 3 - 3 - 2 = 19 tiles)
   const remainingKeys = nonStartKeys.filter((k) => !used.has(k));
   const innerRemaining = shuffle(rng, remainingKeys.filter((k) => tiles[k].ring === 'inner'));
   const midRemaining = shuffle(rng, remainingKeys.filter((k) => tiles[k].ring === 'mid'));
@@ -392,6 +448,7 @@ function tryGenerateOnce(seed: number): { tiles: Record<TileKey, Tile>; bossKey:
   let chestCount = 0;
   let fountainCount = 0;
   let portalCount = 0;
+  let bookCount = 0;
   let bossCount = 0;
   for (const k of placedKeys) {
     const t = tiles[k];
@@ -399,10 +456,18 @@ function tryGenerateOnce(seed: number): { tiles: Record<TileKey, Tile>; bossKey:
     if (t.chest) chestCount += 1;
     if (t.fountain) fountainCount += 1;
     if (t.portal) portalCount += 1;
+    if (t.book) bookCount += 1;
     if (t.monster?.isBoss) bossCount += 1;
   }
 
-  if (jailerCount < chestCount || chestCount !== 3 || fountainCount !== 3 || portalCount !== 3 || bossCount !== 1) {
+  if (
+    jailerCount < chestCount ||
+    chestCount !== 3 ||
+    fountainCount !== 3 ||
+    portalCount !== 3 ||
+    bookCount !== 2 ||
+    bossCount !== 1
+  ) {
     return null;
   }
 
