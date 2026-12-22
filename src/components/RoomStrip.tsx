@@ -1,0 +1,114 @@
+import React from 'react';
+import { SALVAGE_VALUE, describeLoot } from '../game/content';
+import type { GameState, TileKey } from '../game/types';
+import { ChestIcon, FountainIcon, ScrollIcon, SwordIcon } from './Icons';
+
+interface RoomStripProps {
+  state: GameState;
+  onDrinkFountain: () => void;
+  onOpenChest: () => void;
+  onTakeFloorLoot: (tileKey: TileKey, idx: number) => void;
+  onSalvageFloorLoot: (tileKey: TileKey, idx: number) => void;
+}
+
+export const RoomStrip: React.FC<RoomStripProps> = ({
+  state,
+  onDrinkFountain,
+  onOpenChest,
+  onTakeFloorLoot,
+  onSalvageFloorLoot,
+}) => {
+  if (state.phase !== 'playing' || state.combat) return null;
+
+  const tile = state.tiles[state.heroKey];
+  if (!tile) return null;
+
+  const hasActiveFountain = Boolean(tile.fountain?.active);
+  const hasClosedChest = Boolean(tile.chest && !tile.chest.opened);
+  const floorLoot = tile.floorLoot;
+
+  if (!hasActiveFountain && !hasClosedChest && floorLoot.length === 0) return null;
+
+  const needsHeal = state.hp < state.maxHp;
+  const needsBuckler = state.trinkets.includes('iron_buckler') && !state.bucklerReady;
+  const canDrink = needsHeal || needsBuckler;
+
+  return (
+    <div className="room-strip" role="region" aria-label="Room actions">
+      {hasActiveFountain && (
+        <div className="room-strip-row">
+          <div className="room-strip-info">
+            <FountainIcon active={true} size={22} />
+            <span className="room-strip-label">
+              Fountain <span className="room-strip-muted">· {canDrink ? '1 use' : 'Full HP'}</span>
+            </span>
+          </div>
+          <button
+            className="room-strip-btn primary"
+            disabled={!canDrink}
+            onClick={onDrinkFountain}
+          >
+            Drink
+          </button>
+        </div>
+      )}
+
+      {hasClosedChest && (
+        <div className="room-strip-row">
+          <div className="room-strip-info">
+            <ChestIcon opened={false} size={22} />
+            <span className="room-strip-label">Locked Chest</span>
+          </div>
+          {state.keys > 0 ? (
+            <button className="room-strip-btn primary" onClick={onOpenChest}>
+              Unlock (1 Key)
+            </button>
+          ) : (
+            <span className="room-strip-muted" style={{ fontSize: 12, fontWeight: 700 }}>
+              Need Key
+            </span>
+          )}
+        </div>
+      )}
+
+      {floorLoot.map((loot, idx) => {
+        const isWeapon = loot.type === 'weapon';
+        const isScroll = loot.type === 'scroll';
+        const slotFull =
+          (isWeapon && state.weapons.length >= 2) ||
+          (isScroll && state.scrolls.length >= state.scrollSlots);
+
+        return (
+          <div key={`${tile.key}_fl_${idx}`} className="room-strip-row">
+            <div className="room-strip-info">
+              {isWeapon ? (
+                <SwordIcon size={16} />
+              ) : isScroll ? (
+                <ScrollIcon kind={loot.scroll.kind} size={16} />
+              ) : (
+                <span style={{ color: 'var(--gold-soft)', fontSize: 14 }}>◆</span>
+              )}
+              <span className="room-strip-label">{describeLoot(loot)}</span>
+            </div>
+            <div className="room-strip-actions">
+              {(isWeapon || isScroll) && (
+                <button
+                  className="room-strip-btn"
+                  onClick={() => onSalvageFloorLoot(tile.key, idx)}
+                >
+                  +{SALVAGE_VALUE}◆
+                </button>
+              )}
+              <button
+                className="room-strip-btn primary"
+                onClick={() => onTakeFloorLoot(tile.key, idx)}
+              >
+                {slotFull ? 'Swap' : 'Take'}
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};

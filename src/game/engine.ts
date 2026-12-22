@@ -1,0 +1,939 @@
+import {
+  BOSS_SCORE_BONUS,
+  CHEST_SCORE_BONUS,
+  HEROES,
+  REMAINING_HP_BONUS,
+  SALVAGE_VALUE,
+  SCROLL_DEFS,
+  TRINKET_DEFS,
+  UNUSED_FOUNTAIN_BONUS,
+  describeLoot,
+  makeScroll,
+} from './content';
+import { generateDungeon } from './generator';
+import { computeRevealedTiles, getReachableMap, getSightDepth, hasLivingMonster } from './movement';
+import { calculateBaseBonus } from './odds';
+import { randomSeed, type Rng } from './rng';
+import {
+  toTileKey,
+  type ActiveCombat,
+  type GameState,
+  type HeroId,
+  type PendingLoot,
+  type PersistedStats,
+  type ScoreBreakdown,
+  type Tile,
+  type TileKey,
+  type TrinketId,
+} from './types';
+
+const STATS_STORAGE_KEY = 'pocket_delve_stats_v1';
+
+export function defaultPersistedStats(): PersistedStats {
+  return { bestScore: 0, wins: 0, runs: 0, heroWins: {} };
+}
+
+export function loadPersistedStats(): PersistedStats {
+  try {
+    const raw = window.localStorage.getItem(STATS_STORAGE_KEY);
+    if (!raw) return defaultPersistedStats();
+    const parsed = JSON.parse(raw) as Partial<PersistedStats>;
+    return {
+      bestScore: typeof parsed.bestScore === 'number' ? parsed.bestScore : 0,
+      wins: typeof parsed.wins === 'number' ? parsed.wins : 0,
+      runs: typeof parsed.runs === 'number' ? parsed.runs : 0,
+      heroWins: parsed.heroWins && typeof parsed.heroWins === 'object' ? parsed.heroWins : {},
+    };
+  } catch {
+    return defaultPersistedStats();
+  }
+}
+
+export function savePersistedStats(stats: PersistedStats): void {
+  try {
+    window.localStorage.setItem(STATS_STORAGE_KEY, JSON.stringify(stats));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+export function recordRunResult(heroId: HeroId, victory: boolean, scoreTotal: number): PersistedStats {
+  const prev = loadPersistedStats();
+  const next: PersistedStats = {
+    runs: prev.runs + 1,
+    wins: prev.wins + (victory ? 1 : 0),
+    bestScore: victory ? Math.max(prev.bestScore, scoreTotal) : prev.bestScore,
+    heroWins: { ...prev.heroWins },
+  };
+  if (victory) {
+    next.heroWins[heroId] = (next.heroWins[heroId] ?? 0) + 1;
+  }
+  savePersistedStats(next);
+  return next;
+}
+
+function addToast(state: GameState, text: string, tone: 'info' | 'good' | 'warn' | 'bad' = 'info'): GameState {
+  const toast = { id: state.nextToastId, text, tone };
+  return {
+    ...state,
+    nextToastId: state.nextToastId + 1,
+    toasts: [...state.toasts.slice(-2), toast],
+  };
+}
+
+export function dismissToast(state: GameState, id: number): GameState {
+  return { ...state, toasts: state.toasts.filter((t) => t.id !== id) };
+}
+
+function nextId(state: GameState): [GameState, string] {
+  const id = `r_${state.nextItemId}`;
+  return [{ ...state, nextItemId: state.nextItemId + 1 }, id];
+}
+
+function cloneTiles(tiles: Record<TileKey, Tile>): Record<TileKey, Tile> {
+  const copy: Record<TileKey, Tile> = {};
+  for (const k of Object.keys(tiles) as TileKey[]) {
+    const t = tiles[k];
+    copy[k] = {
+      ...t,
+      doors: { ...t.doors },
+      monster: t.monster ? { ...t.monster } : undefined,
+      fountain: t.fountain ? { ...t.fountain } : undefined,
+      portal: t.portal ? { ...t.portal } : undefined,
+      chest: t.chest ? { ...t.chest } : undefined,
+      floorLoot: [...t.floorLoot],
+    };
+  }
+  return copy;
+}
+
+function revealAround(tiles: Record<TileKey, Tile>, originKey: TileKey, sightDepth: number): Record<TileKey, Tile> {
+  const updated = cloneTiles(tiles);
+  const revealedKeys = computeRevealedTiles(updated, originKey, sightDepth);
+  for (const k of revealedKeys) {
+    if (updated[k]) {
+      updated[k].revealed = true;
+    }
+  }
+  return updated;
+}
+
+export function createInitialState(heroId: HeroId, seed?: number): GameState {
+  const actualSeed = seed ?? randomSeed();
+  const { tiles: generatedTiles, bossKey } = generateDungeon(actualSeed);
+  const hero = HEROES[heroId];
+  const heroKey = toTileKey(0, 0);
+
+  let itemCounter = 1;
+  const startingScrolls = hero.startingScrolls.map((kind) => makeScroll(kind, `s_${itemCounter++}`));
+  const revealedTiles = revealAround(generatedTiles, heroKey, 1);
+
+  return {
+    phase: 'playing',
+    seed: actualSeed,
+    heroId,
+    hp: hero.maxHp,
+    maxHp: hero.maxHp,
+    weapons: [],
+    scrolls: startingScrolls,
+    scrollSlots: hero.scrollSlots,
+    keys: 0,
+    treasure: 0,
+    trinkets: [],
+    bucklerReady: false,
+    heroKey,
+    bossKey,
+    tiles: revealedTiles,
+    combat: null,
+    modal: { type: 'none' },
+    pendingLootQueue: [],
+    blinkMode: false,
+    stats: {
+      monstersSlain: 0,
+      fountainsUsed: 0,
+      chestsOpened: 0,
+      fightsLost: 0,
+      damageTaken: 0,
+    },
+    score: null,
+    lastMessage: null,
+    nextItemId: itemCounter,
+    toasts: [],
+    nextToastId: 1,
+  };
+}
+
+export function calculateScore(state: GameState): ScoreBreakdown {
+  let unusedFountains = 0;
+  for (const k of Object.keys(state.tiles) as TileKey[]) {
+    if (state.tiles[k].fountain?.active) {
+      unusedFountains += 1;
+    }
+  }
+  const bossBonus = state.phase === 'victory' ? BOSS_SCORE_BONUS : 0;
+  const chestBonus = state.stats.chestsOpened * CHEST_SCORE_BONUS;
+  const unusedFountainBonus = unusedFountains * UNUSED_FOUNTAIN_BONUS;
+  const remainingHpBonus = state.hp * REMAINING_HP_BONUS;
+  const total = bossBonus + state.treasure + chestBonus + unusedFountainBonus + remainingHpBonus;
+  return {
+    bossBonus,
+    treasure: state.treasure,
+    chestBonus,
+    unusedFountainBonus,
+    remainingHpBonus,
+    total,
+  };
+}
+
+function landOnTile(state: GameState, targetKey: TileKey): GameState {
+  const tiles = revealAround(state.tiles, targetKey, getSightDepth(state));
+  const tile = tiles[targetKey];
+  tile.visited = true;
+  tile.revealed = true;
+
+  let next: GameState = {
+    ...state,
+    heroKey: targetKey,
+    tiles,
+    blinkMode: false,
+  };
+
+  if (tile.portal && !tile.portal.activated) {
+    const updatedTiles = cloneTiles(next.tiles);
+    updatedTiles[targetKey].portal!.activated = true;
+    next = { ...next, tiles: updatedTiles };
+    const litCount = Object.values(updatedTiles).filter((t) => t.portal?.activated).length;
+    if (litCount >= 2) {
+      next = addToast(next, `Portal ${tile.portal.label} linked! Tap any lit portal to warp.`, 'info');
+    } else {
+      next = addToast(next, `Portal ${tile.portal.label} lit. Find another to link!`, 'info');
+    }
+  }
+
+  return next;
+}
+
+export function moveToSafeTile(state: GameState, targetKey: TileKey): GameState {
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
+  if (state.blinkMode) return executeBlink(state, targetKey);
+
+  const { safePaths } = getReachableMap(state);
+  if (!safePaths[targetKey]) return state;
+  if (targetKey === state.heroKey) return state;
+
+  return landOnTile(state, targetKey);
+}
+
+export function startBlinkMode(state: GameState): GameState {
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
+  const hasBlink = state.scrolls.some((s) => s.kind === 'blink');
+  if (!hasBlink) return state;
+  return { ...state, blinkMode: !state.blinkMode };
+}
+
+export function cancelBlinkMode(state: GameState): GameState {
+  if (!state.blinkMode) return state;
+  return { ...state, blinkMode: false };
+}
+
+export function executeBlink(state: GameState, targetKey: TileKey): GameState {
+  if (!state.blinkMode) return state;
+  const target = state.tiles[targetKey];
+  if (!target || !target.revealed || hasLivingMonster(target)) return state;
+  const idx = state.scrolls.findIndex((s) => s.kind === 'blink');
+  if (idx === -1) return { ...state, blinkMode: false };
+  const scrolls = [...state.scrolls];
+  scrolls.splice(idx, 1);
+  let next: GameState = { ...state, scrolls, blinkMode: false };
+  next = addToast(next, 'Blinked across the dungeon!', 'info');
+  return landOnTile(next, targetKey);
+}
+
+export function useMendScroll(state: GameState): GameState {
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
+  const idx = state.scrolls.findIndex((s) => s.kind === 'mend');
+  if (idx === -1) return state;
+  if (state.hp >= state.maxHp) {
+    return addToast(state, 'Already at full HP.', 'warn');
+  }
+  const scrolls = [...state.scrolls];
+  scrolls.splice(idx, 1);
+  const healed = Math.min(2, state.maxHp - state.hp);
+  return addToast({ ...state, scrolls, hp: state.hp + healed }, `Mend restored +${healed} HP.`, 'good');
+}
+
+export function dismissModal(state: GameState): GameState {
+  if (state.modal.type === 'loot_swap') {
+    // Closing swap modal leaves pending loot on the floor
+    return leaveLootOnFloor(state);
+  }
+  return { ...state, modal: { type: 'none' } };
+}
+
+export function openRulesModal(state: GameState): GameState {
+  if (state.combat) return state;
+  return { ...state, modal: { type: 'rules' } };
+}
+
+export function drinkFountain(state: GameState): GameState {
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
+  const tileKey = state.heroKey;
+  const tile = state.tiles[tileKey];
+  if (!tile?.fountain?.active) return state;
+
+  const needsHeal = state.hp < state.maxHp;
+  const needsBuckler = state.trinkets.includes('iron_buckler') && !state.bucklerReady;
+  if (!needsHeal && !needsBuckler) return state;
+
+  const tiles = cloneTiles(state.tiles);
+  tiles[tileKey].fountain!.active = false;
+  const healed = state.maxHp - state.hp;
+
+  let next: GameState = {
+    ...state,
+    tiles,
+    hp: state.maxHp,
+    bucklerReady: state.trinkets.includes('iron_buckler') ? true : state.bucklerReady,
+    stats: { ...state.stats, fountainsUsed: state.stats.fountainsUsed + 1 },
+  };
+  const parts: string[] = [];
+  if (healed > 0) parts.push(`Restored +${healed} HP`);
+  if (needsBuckler) parts.push('Iron Buckler recharged!');
+  next = addToast(next, parts.join(' • '), 'good');
+  return next;
+}
+
+export function openChestModal(state: GameState): GameState {
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
+  const tile = state.tiles[state.heroKey];
+  if (!tile?.chest || tile.chest.opened || state.keys <= 0) return state;
+  return { ...state, modal: { type: 'chest', tileKey: state.heroKey } };
+}
+
+// ---------- Loot Collection ----------
+
+function grantLootQueue(state: GameState, items: PendingLoot[]): GameState {
+  let next = state;
+  const overflow: PendingLoot[] = [];
+
+  for (const item of items) {
+    const { loot } = item;
+    if (loot.type === 'treasure') {
+      next = { ...next, treasure: next.treasure + loot.amount };
+      if (loot.amount > 0 && loot.amount < 500) {
+        next = addToast(next, `+${loot.amount}◆ Treasure`, 'good');
+      }
+      continue;
+    }
+
+    if (loot.type === 'key') {
+      const bonus = loot.treasure ?? 0;
+      next = { ...next, keys: next.keys + 1, treasure: next.treasure + bonus };
+      next = addToast(next, bonus ? `Got a Key + ${bonus}◆!` : 'Got a Dungeon Key!', 'good');
+      continue;
+    }
+
+    if (loot.type === 'weapon') {
+      if (loot.treasure) {
+        next = { ...next, treasure: next.treasure + loot.treasure };
+      }
+      if (next.weapons.length < 2) {
+        next = { ...next, weapons: [...next.weapons, loot.weapon] };
+        next = addToast(
+          next,
+          loot.treasure
+            ? `Equipped ${loot.weapon.name} (+${loot.weapon.atk}) + ${loot.treasure}◆`
+            : `Equipped ${loot.weapon.name} (+${loot.weapon.atk})`,
+          'good'
+        );
+      } else {
+        overflow.push({ ...item, loot: { type: 'weapon', weapon: loot.weapon } });
+      }
+      continue;
+    }
+
+    if (loot.type === 'scroll') {
+      if (loot.treasure) {
+        next = { ...next, treasure: next.treasure + loot.treasure };
+      }
+      if (next.scrolls.length < next.scrollSlots) {
+        next = { ...next, scrolls: [...next.scrolls, loot.scroll] };
+        const def = SCROLL_DEFS[loot.scroll.kind];
+        next = addToast(next, `Picked up ${def.name} (${def.shortLabel})`, 'good');
+      } else {
+        overflow.push({ ...item, loot: { type: 'scroll', scroll: loot.scroll } });
+      }
+    }
+  }
+
+  if (overflow.length > 0) {
+    const [first, ...rest] = overflow;
+    return {
+      ...next,
+      modal: { type: 'loot_swap', pending: first, overflowQueue: rest },
+    };
+  }
+  return { ...next, modal: { type: 'none' } };
+}
+
+function advanceOverflowQueue(state: GameState, rest: PendingLoot[]): GameState {
+  if (rest.length === 0) return { ...state, modal: { type: 'none' } };
+  const [nextItem, ...remaining] = rest;
+  // Re-check if a slot opened up
+  if (nextItem.loot.type === 'weapon' && state.weapons.length < 2) {
+    return grantLootQueue({ ...state, modal: { type: 'none' } }, [nextItem, ...remaining]);
+  }
+  if (nextItem.loot.type === 'scroll' && state.scrolls.length < state.scrollSlots) {
+    return grantLootQueue({ ...state, modal: { type: 'none' } }, [nextItem, ...remaining]);
+  }
+  return {
+    ...state,
+    modal: { type: 'loot_swap', pending: nextItem, overflowQueue: remaining },
+  };
+}
+
+export function equipOrSwapLoot(state: GameState, slotIndex: number): GameState {
+  if (state.modal.type !== 'loot_swap') return state;
+  const { pending, overflowQueue } = state.modal;
+  const tiles = cloneTiles(state.tiles);
+  let next = state;
+
+  if (pending.loot.type === 'weapon') {
+    const weapons = [...state.weapons];
+    const dropped = weapons[slotIndex];
+    if (!dropped) return state;
+    weapons[slotIndex] = pending.loot.weapon;
+    tiles[pending.tileKey].floorLoot.push({ type: 'weapon', weapon: dropped });
+    next = { ...next, weapons, tiles };
+    next = addToast(next, `Swapped in ${pending.loot.weapon.name} (+${pending.loot.weapon.atk})`, 'good');
+  } else if (pending.loot.type === 'scroll') {
+    const scrolls = [...state.scrolls];
+    const dropped = scrolls[slotIndex];
+    if (!dropped) return state;
+    scrolls[slotIndex] = pending.loot.scroll;
+    tiles[pending.tileKey].floorLoot.push({ type: 'scroll', scroll: dropped });
+    next = { ...next, scrolls, tiles };
+    next = addToast(next, `Swapped in ${SCROLL_DEFS[pending.loot.scroll.kind].name}`, 'good');
+  }
+
+  return advanceOverflowQueue(next, overflowQueue);
+}
+
+export function salvageLoot(state: GameState): GameState {
+  if (state.modal.type !== 'loot_swap') return state;
+  const { pending, overflowQueue } = state.modal;
+  let next: GameState = {
+    ...state,
+    treasure: state.treasure + SALVAGE_VALUE,
+  };
+  next = addToast(next, `Salvaged ${describeLoot(pending.loot)} for +${SALVAGE_VALUE}◆`, 'good');
+  return advanceOverflowQueue(next, overflowQueue);
+}
+
+export function leaveLootOnFloor(state: GameState): GameState {
+  if (state.modal.type !== 'loot_swap') return state;
+  const { pending, overflowQueue } = state.modal;
+  const tiles = cloneTiles(state.tiles);
+  tiles[pending.tileKey].floorLoot.push(pending.loot);
+  const next = addToast({ ...state, tiles }, `Left ${describeLoot(pending.loot)} on the floor.`, 'info');
+  return advanceOverflowQueue(next, overflowQueue);
+}
+
+export function pickUpFloorLoot(state: GameState, tileKey: TileKey, lootIndex: number): GameState {
+  const tile = state.tiles[tileKey];
+  if (!tile || !tile.floorLoot[lootIndex]) return state;
+  const tiles = cloneTiles(state.tiles);
+  const [loot] = tiles[tileKey].floorLoot.splice(lootIndex, 1);
+  return grantLootQueue(
+    { ...state, tiles, modal: { type: 'none' } },
+    [{ tileKey, loot, source: 'floor', prompt: 'Found on floor' }]
+  );
+}
+
+export function salvageFloorLoot(state: GameState, tileKey: TileKey, lootIndex: number): GameState {
+  const tile = state.tiles[tileKey];
+  if (!tile || !tile.floorLoot[lootIndex]) return state;
+  const tiles = cloneTiles(state.tiles);
+  const [loot] = tiles[tileKey].floorLoot.splice(lootIndex, 1);
+  const next: GameState = {
+    ...state,
+    tiles,
+    treasure: state.treasure + SALVAGE_VALUE,
+  };
+  return addToast(next, `Salvaged ${describeLoot(loot)} for +${SALVAGE_VALUE}◆`, 'good');
+}
+
+export function openChestChoice(state: GameState, choice: 'trinket' | 'bundle'): GameState {
+  if (state.modal.type !== 'chest') return state;
+  const { tileKey } = state.modal;
+  const tile = state.tiles[tileKey];
+  if (!tile?.chest || tile.chest.opened) return { ...state, modal: { type: 'none' } };
+  if (state.keys <= 0) {
+    return addToast(state, 'Need a Key! Defeat a Jailer first.', 'warn');
+  }
+
+  const chest = tile.chest;
+  const tiles = cloneTiles(state.tiles);
+  tiles[tileKey].chest!.opened = true;
+
+  let next: GameState = {
+    ...state,
+    keys: state.keys - 1,
+    tiles,
+    stats: { ...state.stats, chestsOpened: state.stats.chestsOpened + 1 },
+    modal: { type: 'none' },
+  };
+
+  if (choice === 'trinket') {
+    const trinketId: TrinketId = chest.trinketId;
+    next = { ...next, trinkets: [...next.trinkets, trinketId] };
+    const def = TRINKET_DEFS[trinketId];
+
+    if (trinketId === 'iron_buckler') {
+      next = { ...next, bucklerReady: true };
+    } else if (trinketId === 'scouts_lantern') {
+      next = { ...next, tiles: revealAround(next.tiles, next.heroKey, 2) };
+    } else if (trinketId === 'scroll_satchel') {
+      let id: string;
+      [next, id] = nextId(next);
+      next = {
+        ...next,
+        scrollSlots: next.scrollSlots + 1,
+        scrolls: [...next.scrolls, makeScroll('firebolt', id)],
+      };
+    } else if (trinketId === 'golden_compass') {
+      const revealed = cloneTiles(next.tiles);
+      for (const k of Object.keys(revealed) as TileKey[]) {
+        if (revealed[k].chest || revealed[k].monster?.isBoss) {
+          revealed[k].revealed = true;
+        }
+      }
+      next = { ...next, tiles: revealed, treasure: next.treasure + 100 };
+    }
+
+    return addToast(next, `Gained ${def.name}!`, 'good');
+  }
+
+  // Gear + Treasure bundle
+  const items: PendingLoot[] = [];
+  if (chest.bundle.treasure > 0) {
+    items.push({
+      tileKey,
+      loot: { type: 'treasure', amount: chest.bundle.treasure },
+      source: 'chest',
+      prompt: 'Chest Treasure',
+    });
+  }
+  if (chest.bundle.weapon) {
+    items.push({
+      tileKey,
+      loot: { type: 'weapon', weapon: chest.bundle.weapon },
+      source: 'chest',
+      prompt: 'From Locked Chest',
+    });
+  }
+  if (chest.bundle.scrolls) {
+    for (const s of chest.bundle.scrolls) {
+      items.push({
+        tileKey,
+        loot: { type: 'scroll', scroll: s },
+        source: 'chest',
+        prompt: 'From Locked Chest',
+      });
+    }
+  }
+  return grantLootQueue(next, items);
+}
+
+// ---------- Combat ----------
+
+export function openCombat(state: GameState, monsterKey: TileKey): GameState {
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
+  const { attackableMonsters } = getReachableMap(state);
+  const entry = attackableMonsters[monsterKey];
+  if (!entry) return state;
+
+  // Move hero to approach tile immediately so the board reflects where they fight from
+  let next: GameState = state;
+  if (entry.approachKey !== state.heroKey) {
+    next = landOnTile(state, entry.approachKey);
+  }
+
+  const combat: ActiveCombat = {
+    monsterKey,
+    approachKey: entry.approachKey,
+    selectedScrollIds: [],
+    bloodPact: false,
+    phase: 'preview',
+    dice: null,
+    rollTotal: null,
+    appliedBonus: 0,
+    doublesBonus: 0,
+    secondWindUsed: false,
+    charmUsed: false,
+    bloodPactPaid: false,
+    outcome: null,
+    damageTaken: 0,
+    healedAmount: 0,
+    rerollCount: 0,
+    note: null,
+  };
+
+  return { ...next, combat, blinkMode: false };
+}
+
+export function closeCombat(state: GameState): GameState {
+  if (!state.combat) return state;
+  if (state.combat.phase === 'rolling' || state.combat.phase === 'await_reroll') return state;
+
+  const combat = state.combat;
+  const tiles = state.tiles;
+
+  let next: GameState = { ...state, combat: null };
+
+  // If combat ended in a win, collect loot if slot free, otherwise drop it on the floor (no blocking modal)
+  if (combat.phase === 'resolved' && combat.outcome === 'win') {
+    const monster = tiles[combat.monsterKey]?.monster;
+    if (state.phase === 'victory') {
+      return next;
+    }
+    if (monster) {
+      const loot = monster.loot;
+      if (loot.type === 'weapon' && next.weapons.length >= 2) {
+        const updatedTiles = cloneTiles(next.tiles);
+        if (loot.treasure) {
+          next = { ...next, treasure: next.treasure + loot.treasure };
+        }
+        updatedTiles[combat.monsterKey].floorLoot.push({ type: 'weapon', weapon: loot.weapon });
+        next = addToast(
+          { ...next, tiles: updatedTiles },
+          `Dropped ${loot.weapon.name} (+${loot.weapon.atk})`,
+          'info'
+        );
+        return next;
+      }
+      if (loot.type === 'scroll' && next.scrolls.length >= next.scrollSlots) {
+        const updatedTiles = cloneTiles(next.tiles);
+        if (loot.treasure) {
+          next = { ...next, treasure: next.treasure + loot.treasure };
+        }
+        updatedTiles[combat.monsterKey].floorLoot.push({ type: 'scroll', scroll: loot.scroll });
+        const def = SCROLL_DEFS[loot.scroll.kind];
+        next = addToast(
+          { ...next, tiles: updatedTiles },
+          `Dropped ${def.name} (${def.shortLabel})`,
+          'info'
+        );
+        return next;
+      }
+      next = grantLootQueue(next, [
+        {
+          tileKey: combat.monsterKey,
+          loot,
+          source: 'combat',
+          prompt: `Dropped by ${monster.name}`,
+        },
+      ]);
+      return next;
+    }
+  }
+
+  return next;
+}
+
+export function toggleCombatScroll(state: GameState, scrollId: string): GameState {
+  if (!state.combat || state.combat.phase !== 'preview') return state;
+  const scroll = state.scrolls.find((s) => s.id === scrollId);
+  if (!scroll || !SCROLL_DEFS[scroll.kind].usableInCombat) return state;
+  const selected = state.combat.selectedScrollIds.includes(scrollId)
+    ? state.combat.selectedScrollIds.filter((id) => id !== scrollId)
+    : [...state.combat.selectedScrollIds, scrollId];
+  return { ...state, combat: { ...state.combat, selectedScrollIds: selected } };
+}
+
+export function toggleBloodPact(state: GameState): GameState {
+  if (!state.combat || state.combat.phase !== 'preview') return state;
+  if (state.heroId !== 'bloodmage') return state;
+  if (!state.combat.bloodPact && state.hp <= 1) return state;
+  return { ...state, combat: { ...state.combat, bloodPact: !state.combat.bloodPact } };
+}
+
+function rollDie(rng?: Rng): number {
+  const r = rng ? rng() : Math.random();
+  return Math.floor(r * 6) + 1;
+}
+
+function evaluateRoll(
+  state: GameState,
+  combat: ActiveCombat,
+  dice: [number, number]
+): {
+  total: number;
+  doublesBonus: number;
+  outcome: 'win' | 'tie' | 'lose';
+  canSecondWind: boolean;
+  availableCharmId: string | null;
+} {
+  const monster = state.tiles[combat.monsterKey].monster!;
+  const hasLoadedDie = state.trinkets.includes('loaded_die');
+  const hasTwinStrike = state.trinkets.includes('twin_strike');
+  const doublesBonus = hasTwinStrike && dice[0] === dice[1] ? 2 : 0;
+  const total = dice[0] + dice[1] + combat.appliedBonus + doublesBonus;
+
+  const isWin = hasLoadedDie ? total >= monster.strength : total > monster.strength;
+  const isTie = !hasLoadedDie && total === monster.strength;
+  const outcome = isWin ? 'win' : isTie ? 'tie' : 'lose';
+
+  const canSecondWind = state.heroId === 'knight' && !combat.secondWindUsed && outcome !== 'win';
+  const availableCharmId =
+    outcome !== 'win'
+      ? combat.selectedScrollIds.find((id) => {
+          const s = state.scrolls.find((item) => item.id === id);
+          return s && s.kind === 'charm';
+        }) ?? null
+      : null;
+
+  return { total, doublesBonus, outcome, canSecondWind, availableCharmId };
+}
+
+export function rollCombat(state: GameState, rng?: Rng): GameState {
+  if (!state.combat || state.combat.phase !== 'preview') return state;
+  const combat = state.combat;
+  const monster = state.tiles[combat.monsterKey]?.monster;
+  if (!monster || !monster.alive) return state;
+
+  const selectedScrolls = state.scrolls.filter((s) => combat.selectedScrollIds.includes(s.id));
+  const appliedBonus = calculateBaseBonus({
+    monster,
+    weapons: state.weapons,
+    selectedScrolls,
+    trinkets: state.trinkets,
+    bloodPact: combat.bloodPact,
+  });
+
+  // Consume ONLY damage scrolls (+2/+3) right now. Lucky Charm is only consumed if player rerolls!
+  const spentDamageIds = new Set(
+    selectedScrolls.filter((s) => s.kind === 'firebolt' || s.kind === 'frost').map((s) => s.id)
+  );
+  const remainingScrolls = state.scrolls.filter((s) => !spentDamageIds.has(s.id));
+  const remainingSelectedIds = combat.selectedScrollIds.filter((id) => !spentDamageIds.has(id));
+
+  let hp = state.hp;
+  let bloodPactPaid = false;
+  if (combat.bloodPact && state.heroId === 'bloodmage' && hp > 1) {
+    hp -= 1;
+    bloodPactPaid = true;
+  }
+
+  const dice: [number, number] = [rollDie(rng), rollDie(rng)];
+  const updatedCombat: ActiveCombat = {
+    ...combat,
+    selectedScrollIds: remainingSelectedIds,
+    appliedBonus,
+    bloodPactPaid,
+    dice,
+    rerollCount: 0,
+    note: null,
+  };
+
+  let next: GameState = {
+    ...state,
+    hp,
+    scrolls: remainingScrolls,
+    combat: updatedCombat,
+    stats: {
+      ...state.stats,
+      damageTaken: state.stats.damageTaken + (bloodPactPaid ? 1 : 0),
+    },
+  };
+
+  const evalRes = evaluateRoll(next, updatedCombat, dice);
+  updatedCombat.rollTotal = evalRes.total;
+  updatedCombat.doublesBonus = evalRes.doublesBonus;
+  updatedCombat.outcome = evalRes.outcome;
+
+  if (evalRes.canSecondWind || evalRes.availableCharmId) {
+    return {
+      ...next,
+      combat: { ...updatedCombat, phase: 'await_reroll' },
+    };
+  }
+
+  return resolveCombatOutcome({ ...next, combat: updatedCombat });
+}
+
+export function rerollCombat(
+  state: GameState,
+  source: 'second_wind' | 'charm',
+  rng?: Rng
+): GameState {
+  if (!state.combat || state.combat.phase !== 'await_reroll') return state;
+  const combat = state.combat;
+  let scrolls = state.scrolls;
+  let selectedScrollIds = combat.selectedScrollIds;
+  let secondWindUsed = combat.secondWindUsed;
+  let charmUsed = combat.charmUsed;
+
+  if (source === 'second_wind') {
+    if (state.heroId !== 'knight' || secondWindUsed) return state;
+    secondWindUsed = true;
+  } else {
+    const charmId = selectedScrollIds.find((id) => {
+      const s = scrolls.find((item) => item.id === id);
+      return s && s.kind === 'charm';
+    });
+    if (!charmId) return state;
+    scrolls = scrolls.filter((s) => s.id !== charmId);
+    selectedScrollIds = selectedScrollIds.filter((id) => id !== charmId);
+    charmUsed = true;
+  }
+
+  const dice: [number, number] = [rollDie(rng), rollDie(rng)];
+  const updatedCombat: ActiveCombat = {
+    ...combat,
+    selectedScrollIds,
+    secondWindUsed,
+    charmUsed,
+    dice,
+    rerollCount: combat.rerollCount + 1,
+    note: source === 'second_wind' ? 'Second Wind reroll!' : 'Lucky Charm reroll!',
+  };
+
+  const next: GameState = { ...state, scrolls, combat: updatedCombat };
+  const evalRes = evaluateRoll(next, updatedCombat, dice);
+  updatedCombat.rollTotal = evalRes.total;
+  updatedCombat.doublesBonus = evalRes.doublesBonus;
+  updatedCombat.outcome = evalRes.outcome;
+
+  if (evalRes.canSecondWind || evalRes.availableCharmId) {
+    return {
+      ...next,
+      combat: { ...updatedCombat, phase: 'await_reroll' },
+    };
+  }
+
+  return resolveCombatOutcome({ ...next, combat: updatedCombat });
+}
+
+export function acceptCombatResult(state: GameState): GameState {
+  if (!state.combat || state.combat.phase !== 'await_reroll') return state;
+  return resolveCombatOutcome(state);
+}
+
+export function resolveCombatOutcome(state: GameState): GameState {
+  if (!state.combat || !state.combat.dice) return state;
+  const combat = state.combat;
+  const dice = state.combat.dice;
+  const tiles = cloneTiles(state.tiles);
+  const mTile = tiles[combat.monsterKey];
+  const monster = mTile.monster!;
+  const hasLoadedDie = state.trinkets.includes('loaded_die');
+  const hasTwinStrike = state.trinkets.includes('twin_strike');
+  const doublesBonus = hasTwinStrike && dice[0] === dice[1] ? 2 : 0;
+  const total = dice[0] + dice[1] + combat.appliedBonus + doublesBonus;
+
+  const isWin = hasLoadedDie ? total >= monster.strength : total > monster.strength;
+  const isTie = !hasLoadedDie && total === monster.strength;
+
+  if (isWin) {
+    monster.alive = false;
+    mTile.visited = true;
+    mTile.revealed = true;
+    const revealedTiles = revealAround(tiles, combat.monsterKey, getSightDepth(state));
+
+    let hp = state.hp;
+    let healedAmount = 0;
+    if (state.trinkets.includes('vampire_fang') && monster.strength >= 9 && hp < state.maxHp) {
+      healedAmount = 1;
+      hp += 1;
+    }
+
+    let next: GameState = {
+      ...state,
+      hp,
+      heroKey: combat.monsterKey,
+      tiles: revealedTiles,
+      stats: { ...state.stats, monstersSlain: state.stats.monstersSlain + 1 },
+      combat: {
+        ...combat,
+        phase: 'resolved',
+        rollTotal: total,
+        doublesBonus,
+        outcome: 'win',
+        damageTaken: 0,
+        healedAmount,
+      },
+    };
+
+    if (monster.isBoss) {
+      next = { ...next, phase: 'victory', treasure: next.treasure + 500 };
+      const score = calculateScore(next);
+      next = { ...next, score };
+    }
+
+    return next;
+  }
+
+  if (isTie) {
+    return {
+      ...state,
+      combat: {
+        ...combat,
+        phase: 'resolved',
+        rollTotal: total,
+        doublesBonus,
+        outcome: 'tie',
+        damageTaken: 0,
+        healedAmount: 0,
+        note: 'Stalemate',
+      },
+    };
+  }
+
+  // Loss
+  if (state.bucklerReady) {
+    return {
+      ...state,
+      bucklerReady: false,
+      stats: { ...state.stats, fightsLost: state.stats.fightsLost + 1 },
+      combat: {
+        ...combat,
+        phase: 'resolved',
+        rollTotal: total,
+        doublesBonus,
+        outcome: 'blocked',
+        damageTaken: 0,
+        healedAmount: 0,
+        note: 'Blocked',
+      },
+    };
+  }
+
+  const dmg = monster.damage;
+  const newHp = Math.max(0, state.hp - dmg);
+  let next: GameState = {
+    ...state,
+    hp: newHp,
+    stats: {
+      ...state.stats,
+      fightsLost: state.stats.fightsLost + 1,
+      damageTaken: state.stats.damageTaken + dmg,
+    },
+    combat: {
+      ...combat,
+      phase: 'resolved',
+      rollTotal: total,
+      doublesBonus,
+      outcome: 'lose',
+      damageTaken: dmg,
+      healedAmount: 0,
+      note: null,
+    },
+  };
+
+  if (newHp === 0) {
+    next = { ...next, phase: 'defeat', score: calculateScore(next) };
+  }
+
+  return next;
+}
