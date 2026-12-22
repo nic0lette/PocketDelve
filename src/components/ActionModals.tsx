@@ -313,7 +313,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
               <strong>Fountains & Portals:</strong> Fountains restore full HP <em>once</em> then dry up. Visiting 2+ Portals links them for 1-tap warping.
             </div>
             <div className="rules-item">
-              <strong>Efficiency Bonus:</strong> Slay the Vault Wyrm (Str 14) to win. Every <em>unvisited</em> room awards <strong>+35</strong> bonus points—rewarding bold, lean routes!
+              <strong>Efficiency Bonus:</strong> Slay the Vault Wyrm (Str 16) to win. Every <em>unvisited</em> room awards <strong>+35</strong> bonus points—rewarding bold, lean routes!
             </div>
           </div>
           <button className="btn btn-primary btn-full" onClick={onDismiss}>

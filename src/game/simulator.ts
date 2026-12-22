@@ -28,12 +28,14 @@ import {
   DIRECTIONS,
   toTileKey,
   type GameState,
+  type MonsterKind,
   type SkillId,
   type TileKey,
   type TrinketId,
 } from './types';
 
 export type BotProfile = 'cautious' | 'balanced' | 'rush';
+export type DeathCause = 'none' | 'early' | 'mid' | 'elite' | 'boss';
 
 interface ProfileConfig {
   bossThreshold: number;
@@ -59,7 +61,7 @@ const PROFILE_CONFIG: Record<BotProfile, ProfileConfig> = {
     preferChests: true,
   },
   rush: {
-    bossThreshold: 32,
+    bossThreshold: 38,
     fightThreshold: 50,
     fountainHpThreshold: 2,
     preferBooks: true,
@@ -89,6 +91,13 @@ const TRINKET_PRIORITY: Record<TrinketId, number> = {
   merchant_charm: 5,
 };
 
+function classifyMonsterDeath(kind: MonsterKind): DeathCause {
+  if (kind === 'boss') return 'boss';
+  if (kind === 'golem' || kind === 'shadow_knight') return 'elite';
+  if (kind === 'rat' || kind === 'spider') return 'early';
+  return 'mid';
+}
+
 export interface SimRunResult {
   seed: number;
   profile: BotProfile;
@@ -98,8 +107,12 @@ export interface SimRunResult {
   roomsVisited: number;
   totalRooms: number;
   score: number;
+  unvisitedBonus: number;
   booksRead: number;
   book1Found: boolean;
+  bossSpotted: boolean;
+  bossFought: boolean;
+  deathCause: DeathCause;
   chestsOpened: number;
   fountainsUsed: number;
   monstersSlain: number;
@@ -117,12 +130,17 @@ export interface SimBatchSummary {
   avgRoomsWin: number;
   avgRoomsAll: number;
   avgScoreWin: number;
+  avgUnvisitedBonusWin: number;
   maxScoreWin: number;
   book1FoundPct: number;
   avgBooksRead: number;
+  bossSpottedPct: number;
+  bossFoughtPct: number;
+  bossKillRateWhenFought: number;
   avgChestsOpened: number;
   avgFountainsUsed: number;
   avgMonstersSlain: number;
+  deathBreakdown: { early: number; mid: number; elite: number; boss: number };
   skillStats: Array<{ skill: SkillId; picks: number; wins: number; winRate: number }>;
 }
 
@@ -163,7 +181,11 @@ function resolveOpenModal(state: GameState): GameState {
     if (!chest || chest.opened) return state;
     const currentAtk = getWeaponsAtk(state.weapons);
     const bundleWeapon = chest.bundle.weapon;
-    if (bundleWeapon && currentAtk < 5 && (state.weapons.length < 2 || state.weapons.some((w) => w.atk < bundleWeapon.atk))) {
+    if (
+      bundleWeapon &&
+      currentAtk < 5 &&
+      (state.weapons.length < 2 || state.weapons.some((w) => w.atk < bundleWeapon.atk))
+    ) {
       return openChestChoice(state, 'bundle');
     }
     const trinketRank = TRINKET_PRIORITY[chest.trinketId] ?? 5;
@@ -197,12 +219,12 @@ function executeCombat(
   monsterKey: TileKey,
   useAllBuffs: boolean,
   combatRng: Rng
-): GameState {
+): { state: GameState; deathCause: DeathCause } {
   let next = openCombat(state, monsterKey);
-  if (!next.combat) return state;
+  if (!next.combat) return { state, deathCause: 'none' };
   const monster = next.tiles[monsterKey].monster!;
+  const mKind = monster.kind;
 
-  // Toggle combat scrolls when fighting Boss or tough enemies
   if (useAllBuffs || monster.strength >= 9) {
     const damageScrolls = next.scrolls
       .filter((s) => s.kind === 'frost' || s.kind === 'firebolt')
@@ -261,11 +283,14 @@ function executeCombat(
     }
   }
 
+  const deathCause: DeathCause =
+    next.phase === 'defeat' ? classifyMonsterDeath(mKind) : 'none';
+
   next = closeCombat(next);
   while (next.modal.type !== 'none') {
     next = resolveOpenModal(next);
   }
-  return next;
+  return { state: next, deathCause };
 }
 
 export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
@@ -280,6 +305,8 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
   let turns = 0;
   const maxTurns = 200;
   let relaxBonus = 0;
+  let bossFought = false;
+  let deathCause: DeathCause = 'none';
 
   while (state.phase === 'playing' && turns < maxTurns) {
     turns += 1;
@@ -348,6 +375,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     const reachable = getReachableMap(state);
     const safeKeys = Object.keys(reachable.safePaths) as TileKey[];
     const monsterKeys = Object.keys(reachable.attackableMonsters) as TileKey[];
+    const currentAtk = getWeaponsAtk(state.weapons);
 
     // 5. Walk to a revealed Fountain if hurt
     if (state.hp <= cfg.fountainHpThreshold) {
@@ -372,8 +400,13 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
         trinkets: state.trinkets,
         bloodPact: state.skills.includes('blood_pact') && state.hp >= 3,
       });
-      if (bossOdds.winPct >= cfg.bossThreshold - relaxBonus) {
-        state = executeCombat(state, state.bossKey, true, combatRng);
+      const rushEarlyGo =
+        profile === 'rush' && state.hp >= 3 && currentAtk >= 4 && bossOdds.winPct >= 30;
+      if (bossOdds.winPct >= cfg.bossThreshold - relaxBonus || rushEarlyGo) {
+        bossFought = true;
+        const res = executeCombat(state, state.bossKey, true, combatRng);
+        state = res.state;
+        deathCause = res.deathCause;
         relaxBonus = 0;
         continue;
       }
@@ -381,7 +414,9 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
 
     // 7. Go read a reachable unread Book
     if (cfg.preferBooks) {
-      const bKey = safeKeys.find((k) => k !== state.heroKey && state.tiles[k].book && !state.tiles[k].book!.read);
+      const bKey = safeKeys.find(
+        (k) => k !== state.heroKey && state.tiles[k].book && !state.tiles[k].book!.read
+      );
       if (bKey) {
         state = moveToSafeTile(state, bKey);
         continue;
@@ -390,32 +425,80 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
 
     // 8. Go open a reachable Chest if holding a Key
     if (cfg.preferChests && state.keys > 0) {
-      const cKey = safeKeys.find((k) => k !== state.heroKey && state.tiles[k].chest && !state.tiles[k].chest!.opened);
+      const cKey = safeKeys.find(
+        (k) => k !== state.heroKey && state.tiles[k].chest && !state.tiles[k].chest!.opened
+      );
       if (cKey) {
         state = moveToSafeTile(state, cKey);
         continue;
       }
     }
 
-    // 9. Explore unvisited safe tile that reveals new rooms (shortest path first)
-    const exploreKeys = safeKeys
-      .filter((k) => k !== state.heroKey && (!state.tiles[k].visited || hasUnrevealedDoor(state, k)))
-      .filter((k) => !state.tiles[k].visited);
-    if (exploreKeys.length > 0 && profile !== 'rush') {
-      exploreKeys.sort((a, b) => reachable.safePaths[a].length - reachable.safePaths[b].length);
-      state = moveToSafeTile(state, exploreKeys[0]);
-      relaxBonus = 0;
-      continue;
-    }
+    const exploreKeys = safeKeys.filter((k) => k !== state.heroKey && !state.tiles[k].visited);
 
-    // Rush bot prefers unvisited tiles with fewer detours, skipping dead-ends with no book/boss
-    if (profile === 'rush' && exploreKeys.length > 0) {
-      const priorityExplore = exploreKeys.find((k) => {
-        const t = state.tiles[k];
-        return t.book || t.portal || t.fountain || hasUnrevealedDoor(state, k);
-      });
-      if (priorityExplore) {
-        state = moveToSafeTile(state, priorityExplore);
+    // 9. Rush profile: push outward (highest distance from Start) toward Boss Lair, skipping side rooms
+    if (profile === 'rush') {
+      const outwardExplore = exploreKeys
+        .filter((k) => hasUnrevealedDoor(state, k) || state.tiles[k].book || state.tiles[k].portal)
+        .sort((a, b) => state.tiles[b].distance - state.tiles[a].distance);
+
+      if (outwardExplore.length > 0 && !monsterKeys.includes(state.bossKey)) {
+        state = moveToSafeTile(state, outwardExplore[0]);
+        relaxBonus = 0;
+        continue;
+      }
+
+      const needsUpgrade = currentAtk < 4 || state.scrolls.length < 2;
+      const rushFights = monsterKeys
+        .filter((k) => k !== state.bossKey)
+        .map((k) => {
+          const m = state.tiles[k].monster!;
+          const odds = calculateCombatOdds({
+            monster: m,
+            weapons: state.weapons,
+            selectedScrolls: [],
+            skills: state.skills,
+            trinkets: state.trinkets,
+            bloodPact: false,
+          });
+          // Strongly prefer outward monsters that open path toward Boss
+          return {
+            key: k,
+            dist: state.tiles[k].distance,
+            winPct: odds.winPct,
+            isUpgrade:
+              m.loot.type === 'weapon' &&
+              m.loot.weapon.atk >
+                (state.weapons.length < 2 ? 0 : Math.min(...state.weapons.map((w) => w.atk))),
+          };
+        })
+        .sort((a, b) => b.dist - a.dist || b.winPct - a.winPct);
+
+      if (outwardExplore.length === 0 || needsUpgrade) {
+        const target = rushFights.find(
+          (c) =>
+            c.winPct >= cfg.fightThreshold - relaxBonus &&
+            (outwardExplore.length === 0 || c.isUpgrade || c.dist >= state.tiles[state.heroKey].distance)
+        );
+        if (target) {
+          const res = executeCombat(state, target.key, false, combatRng);
+          state = res.state;
+          deathCause = res.deathCause;
+          relaxBonus = 0;
+          continue;
+        }
+      }
+
+      if (outwardExplore.length > 0) {
+        state = moveToSafeTile(state, outwardExplore[0]);
+        relaxBonus = 0;
+        continue;
+      }
+    } else {
+      // Cautious & Balanced: explore nearest unvisited safe tile first
+      if (exploreKeys.length > 0) {
+        exploreKeys.sort((a, b) => reachable.safePaths[a].length - reachable.safePaths[b].length);
+        state = moveToSafeTile(state, exploreKeys[0]);
         relaxBonus = 0;
         continue;
       }
@@ -436,7 +519,11 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
         });
         let value = odds.winPct;
         if (m.kind === 'jailer' && state.keys === 0 && cfg.preferChests) value += 12;
-        if (m.loot.type === 'weapon' && m.loot.weapon.atk > (state.weapons.length < 2 ? 0 : Math.min(...state.weapons.map((w) => w.atk)))) {
+        if (
+          m.loot.type === 'weapon' &&
+          m.loot.weapon.atk >
+            (state.weapons.length < 2 ? 0 : Math.min(...state.weapons.map((w) => w.atk)))
+        ) {
           value += 10;
         }
         return { key: k, winPct: odds.winPct, value };
@@ -445,7 +532,9 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
 
     const bestFight = fightCandidates.find((c) => c.winPct >= cfg.fightThreshold - relaxBonus);
     if (bestFight) {
-      state = executeCombat(state, bestFight.key, false, combatRng);
+      const res = executeCombat(state, bestFight.key, false, combatRng);
+      state = res.state;
+      deathCause = res.deathCause;
       relaxBonus = 0;
       continue;
     }
@@ -463,7 +552,10 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       relaxBonus += 15;
       if (relaxBonus > 60) {
         const target = fightCandidates[0]?.key ?? state.bossKey;
-        state = executeCombat(state, target, true, combatRng);
+        if (target === state.bossKey) bossFought = true;
+        const res = executeCombat(state, target, true, combatRng);
+        state = res.state;
+        deathCause = res.deathCause;
         relaxBonus = 0;
       }
       continue;
@@ -475,6 +567,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
   const roomsVisited = Object.values(state.tiles).filter((t) => t.visited).length;
   const totalRooms = Object.keys(state.tiles).length;
   const book1Found = Boolean(innerBookKey && state.tiles[innerBookKey]?.visited);
+  const bossSpotted = Boolean(state.tiles[state.bossKey]?.revealed);
 
   return {
     seed,
@@ -485,8 +578,12 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     roomsVisited,
     totalRooms,
     score: state.score?.total ?? 0,
+    unvisitedBonus: state.score?.unvisitedRoomBonus ?? 0,
     booksRead: state.stats.booksRead,
     book1Found,
+    bossSpotted,
+    bossFought,
+    deathCause,
     chestsOpened: state.stats.chestsOpened,
     fountainsUsed: state.stats.fountainsUsed,
     monstersSlain: state.stats.monstersSlain,
@@ -499,9 +596,17 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
 export function runSimulationBatch(seeds: number[], profile: BotProfile): SimBatchSummary {
   const results = seeds.map((s) => simulateRun(s, profile));
   const winsList = results.filter((r) => r.victory);
+  const bossFoughtList = results.filter((r) => r.bossFought);
   const timeouts = results.filter((r) => r.timedOut).length;
 
   const avg = (arr: number[]) => (arr.length === 0 ? 0 : arr.reduce((a, b) => a + b, 0) / arr.length);
+
+  const deathBreakdown = { early: 0, mid: 0, elite: 0, boss: 0 };
+  for (const r of results) {
+    if (r.deathCause !== 'none') {
+      deathBreakdown[r.deathCause] += 1;
+    }
+  }
 
   const skillMap = new Map<SkillId, { picks: number; wins: number }>();
   for (const r of results) {
@@ -531,12 +636,18 @@ export function runSimulationBatch(seeds: number[], profile: BotProfile): SimBat
     avgRoomsWin: avg(winsList.map((r) => r.roomsVisited)),
     avgRoomsAll: avg(results.map((r) => r.roomsVisited)),
     avgScoreWin: avg(winsList.map((r) => r.score)),
+    avgUnvisitedBonusWin: avg(winsList.map((r) => r.unvisitedBonus)),
     maxScoreWin: winsList.length > 0 ? Math.max(...winsList.map((r) => r.score)) : 0,
     book1FoundPct: avg(results.map((r) => (r.book1Found ? 1 : 0))),
     avgBooksRead: avg(results.map((r) => r.booksRead)),
+    bossSpottedPct: avg(results.map((r) => (r.bossSpotted ? 1 : 0))),
+    bossFoughtPct: avg(results.map((r) => (r.bossFought ? 1 : 0))),
+    bossKillRateWhenFought:
+      bossFoughtList.length > 0 ? winsList.length / bossFoughtList.length : 0,
     avgChestsOpened: avg(results.map((r) => r.chestsOpened)),
     avgFountainsUsed: avg(results.map((r) => r.fountainsUsed)),
     avgMonstersSlain: avg(results.map((r) => r.monstersSlain)),
+    deathBreakdown,
     skillStats,
   };
 }

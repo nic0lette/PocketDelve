@@ -204,13 +204,13 @@ export function makeScroll(kind: ScrollKind, id: string): ScrollItem {
 export const MONSTER_TEMPLATES: Record<MonsterKind, { name: string; strength: number; damage: number; isBoss: boolean }> = {
   rat: { name: 'Giant Rat', strength: 5, damage: 1, isBoss: false },
   spider: { name: 'Cave Spider', strength: 6, damage: 1, isBoss: false },
-  skeleton: { name: 'Skeleton', strength: 7, damage: 1, isBoss: false },
-  jailer: { name: 'Jailer', strength: 8, damage: 1, isBoss: false },
-  orc: { name: 'Orc Raider', strength: 9, damage: 1, isBoss: false },
-  mummy: { name: 'Mummy', strength: 9, damage: 1, isBoss: false },
-  golem: { name: 'Stone Golem', strength: 11, damage: 1, isBoss: false },
-  shadow_knight: { name: 'Shadow Knight', strength: 11, damage: 1, isBoss: false },
-  boss: { name: 'Vault Wyrm', strength: 14, damage: 2, isBoss: true },
+  skeleton: { name: 'Skeleton', strength: 8, damage: 1, isBoss: false },
+  jailer: { name: 'Jailer', strength: 9, damage: 1, isBoss: false },
+  orc: { name: 'Orc Raider', strength: 10, damage: 1, isBoss: false },
+  mummy: { name: 'Mummy', strength: 10, damage: 1, isBoss: false },
+  golem: { name: 'Stone Golem', strength: 12, damage: 2, isBoss: false },
+  shadow_knight: { name: 'Shadow Knight', strength: 12, damage: 2, isBoss: false },
+  boss: { name: 'Vault Wyrm', strength: 16, damage: 2, isBoss: true },
 };
 
 export function createMonster(

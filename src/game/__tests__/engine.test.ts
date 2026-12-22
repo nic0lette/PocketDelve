@@ -97,7 +97,7 @@ describe('generateDungeon invariants', () => {
 
       expect(bossCount).toBe(1);
       expect(tiles[bossKey].monster?.isBoss).toBe(true);
-      expect(fountainCount).toBe(3);
+      expect(fountainCount).toBe(2);
       expect(portalCount).toBe(3);
       expect(chestCount).toBe(3);
       expect(chestTrinkets.size).toBe(3);
@@ -508,12 +508,12 @@ describe('books, combat, fountains, chests, scoring & simulator', () => {
     winState.heroKey = adjKey;
 
     winState = openCombat(winState, bossKey);
-    winState = rollCombat(winState, fixedRng(dieVal(5), dieVal(5)));
+    winState = rollCombat(winState, fixedRng(dieVal(6), dieVal(5)));
     expect(winState.phase).toBe('victory');
     const expected = calculateScore(winState);
     expect(expected.bossBonus).toBe(BOSS_SCORE_BONUS);
     expect(expected.chestBonus).toBe(2 * CHEST_SCORE_BONUS);
-    expect(expected.unusedFountainBonus).toBe(3 * UNUSED_FOUNTAIN_BONUS);
+    expect(expected.unusedFountainBonus).toBe(2 * UNUSED_FOUNTAIN_BONUS);
     expect(expected.remainingHpBonus).toBe(4 * REMAINING_HP_BONUS);
     expect(expected.unvisitedRoomBonus).toBe(
       (expected.totalRooms - expected.roomsVisited) * UNVISITED_ROOM_BONUS

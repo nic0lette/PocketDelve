@@ -201,9 +201,9 @@ function tryGenerateOnce(seed: number): { tiles: Record<TileKey, Tile>; bossKey:
   tiles[bossKey].monster = createMonster(rng, 'boss', nextId);
   used.add(bossKey);
 
-  // 2. Place 3 Healing Fountains across rings (non-adjacent to entrance, boss, or each other)
+  // 2. Place 2 Healing Fountains across rings (non-adjacent to entrance, boss, or each other)
   const fountainKeys: TileKey[] = [];
-  const fountainRings: Ring[] = ['inner', 'mid', 'outer'];
+  const fountainRings: Ring[] = ['inner', 'outer'];
   for (const preferredRing of fountainRings) {
     const pool = shuffle(
       rng,
@@ -436,7 +436,7 @@ function tryGenerateOnce(seed: number): { tiles: Record<TileKey, Tile>; bossKey:
     const nk = toTileKey(DIR_OFFSET[dir].x, DIR_OFFSET[dir].y);
     const nt = tiles[nk];
     if (nt?.monster && nt.monster.strength >= 8) {
-      nt.monster = createMonster(rng, 'skeleton', nextId);
+      nt.monster = createMonster(rng, 'spider', nextId);
     }
   }
 
@@ -463,7 +463,7 @@ function tryGenerateOnce(seed: number): { tiles: Record<TileKey, Tile>; bossKey:
   if (
     jailerCount < chestCount ||
     chestCount !== 3 ||
-    fountainCount !== 3 ||
+    fountainCount !== 2 ||
     portalCount !== 3 ||
     bookCount !== 2 ||
     bossCount !== 1
