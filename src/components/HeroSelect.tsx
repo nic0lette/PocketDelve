@@ -61,7 +61,7 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({ stats, onStart }) => {
         <div className="rules-item" style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
           <EntranceIcon size={26} />
           <span>
-            <strong>Scout doorways</strong> — peek ahead to dodge tough rooms and keep your route lean for bonus points.
+            <strong>3 regions, 46 rooms</strong> — push from the green valley through gray mountains into the lava cave.
           </span>
         </div>
         <div className="rules-item" style={{ display: 'flex', alignItems: 'center', gap: 11 }}>

@@ -321,6 +321,9 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
           </div>
           <div className="rules-list">
             <div className="rules-item">
+              <strong>3 Regions:</strong> Follow the floors deeper from the <em>green valley</em> → <em>gray mountains</em> → <em>black lava cave</em>, where the Vault Wyrm waits.
+            </div>
+            <div className="rules-item">
               <strong>Scout & Route:</strong> Entering a tile reveals connected neighbors. Room actions (books, fountains, chests, dropped loot) appear in a bar above your loadout so you can keep moving freely.
             </div>
             <div className="rules-item">

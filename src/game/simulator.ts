@@ -26,12 +26,12 @@ import { mulberry32, type Rng } from './rng';
 import {
   DIR_OFFSET,
   DIRECTIONS,
+  ZONE_RANK,
   toTileKey,
   type GameState,
   type MonsterKind,
   type SkillId,
   type TileKey,
-  type TrinketId,
 } from './types';
 
 export type BotProfile = 'cautious' | 'balanced' | 'rush';
@@ -82,15 +82,6 @@ const SKILL_PRIORITY: Record<SkillId, number> = {
   shadowstep: 5,
 };
 
-const TRINKET_PRIORITY: Record<TrinketId, number> = {
-  dragonbane: 10,
-  iron_buckler: 9,
-  vampire_fang: 8,
-  golden_compass: 7,
-  scouts_lantern: 6,
-  merchant_charm: 5,
-};
-
 function classifyMonsterDeath(kind: MonsterKind): DeathCause {
   if (kind === 'boss') return 'boss';
   if (kind === 'golem' || kind === 'shadow_knight') return 'elite';
@@ -110,6 +101,9 @@ export interface SimRunResult {
   unvisitedBonus: number;
   booksRead: number;
   book1Found: boolean;
+  roomsToMountains: number | null;
+  roomsToLava: number | null;
+  roomsToBossSpot: number | null;
   bossSpotted: boolean;
   bossFought: boolean;
   deathCause: DeathCause;
@@ -134,7 +128,12 @@ export interface SimBatchSummary {
   maxScoreWin: number;
   book1FoundPct: number;
   avgBooksRead: number;
+  reachedMountainsPct: number;
+  avgRoomsToMountains: number;
+  reachedLavaPct: number;
+  avgRoomsToLava: number;
   bossSpottedPct: number;
+  avgRoomsToBossSpot: number;
   bossFoughtPct: number;
   bossKillRateWhenFought: number;
   avgChestsOpened: number;
@@ -170,6 +169,14 @@ function hasUnrevealedDoor(state: GameState, tileKey: TileKey): boolean {
   return false;
 }
 
+function countVisited(state: GameState): number {
+  let c = 0;
+  for (const t of Object.values(state.tiles)) {
+    if (t.visited) c += 1;
+  }
+  return c;
+}
+
 function resolveOpenModal(state: GameState): GameState {
   if (state.modal.type === 'book') {
     const book = state.tiles[state.modal.tileKey]?.book;
@@ -188,11 +195,7 @@ function resolveOpenModal(state: GameState): GameState {
     ) {
       return openChestChoice(state, 'bundle');
     }
-    const trinketRank = TRINKET_PRIORITY[chest.trinketId] ?? 5;
-    if (trinketRank >= 7) {
-      return openChestChoice(state, 'trinket');
-    }
-    return openChestChoice(state, currentAtk < 5 ? 'bundle' : 'trinket');
+    return openChestChoice(state, 'trinket');
   }
   if (state.modal.type === 'loot_swap') {
     const { pending } = state.modal;
@@ -225,7 +228,7 @@ function executeCombat(
   const monster = next.tiles[monsterKey].monster!;
   const mKind = monster.kind;
 
-  if (useAllBuffs || monster.strength >= 9) {
+  if (useAllBuffs || monster.strength >= 10) {
     const damageScrolls = next.scrolls
       .filter((s) => s.kind === 'frost' || s.kind === 'firebolt')
       .sort((a, b) => (a.kind === 'frost' ? -1 : b.kind === 'frost' ? 1 : 0));
@@ -244,7 +247,7 @@ function executeCombat(
     }
 
     const charms = next.scrolls.filter((s) => s.kind === 'charm');
-    if ((monster.isBoss || monster.strength >= 11) && charms.length > 0) {
+    if ((monster.isBoss || monster.strength >= 12) && charms.length > 0) {
       next = toggleCombatScroll(next, charms[0].id);
     }
   }
@@ -293,23 +296,48 @@ function executeCombat(
   return { state: next, deathCause };
 }
 
+/**
+ * Pure zone-aware simulator: bots NEVER inspect hidden tile.distance or unrevealed bossKey.
+ * They navigate strictly using revealed tile zones (Green Valley -> Gray Mountains -> Black Lava)
+ * and visible open doorways.
+ */
 export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
   const cfg = PROFILE_CONFIG[profile];
   const combatRng = mulberry32(seed * 31 + 7);
-  let state = createInitialState(seed);
+  let state = createInitialState(seed, { autoUpgradeWeapons: true });
 
   const innerBookKey = (Object.keys(state.tiles) as TileKey[]).find(
-    (k) => state.tiles[k].book && state.tiles[k].distance <= 2
+    (k) => state.tiles[k].book && state.tiles[k].zone === 'valley'
   );
 
   let turns = 0;
-  const maxTurns = 200;
+  const maxTurns = 300;
   let relaxBonus = 0;
   let bossFought = false;
   let deathCause: DeathCause = 'none';
+  let roomsToMountains: number | null = null;
+  let roomsToLava: number | null = null;
+  let roomsToBossSpot: number | null = null;
+
+  const trackMilestones = (st: GameState) => {
+    const visited = countVisited(st);
+    const heroZone = st.tiles[st.heroKey].zone;
+    if (roomsToMountains === null && ZONE_RANK[heroZone] >= 1) {
+      roomsToMountains = visited;
+    }
+    if (roomsToLava === null && ZONE_RANK[heroZone] >= 2) {
+      roomsToLava = visited;
+    }
+    if (roomsToBossSpot === null && st.tiles[st.bossKey]?.revealed) {
+      roomsToBossSpot = visited;
+    }
+  };
+
+  trackMilestones(state);
 
   while (state.phase === 'playing' && turns < maxTurns) {
     turns += 1;
+    trackMilestones(state);
 
     if (state.modal.type !== 'none') {
       state = resolveOpenModal(state);
@@ -332,7 +360,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       continue;
     }
 
-    // 3. Pick up weapon upgrades or salvage worse weapons on current floor
+    // 3. Pick up upgrades / salvage unwanted floor loot
     if (curTile.floorLoot.length > 0) {
       const loot = curTile.floorLoot[0];
       if (loot.type === 'weapon') {
@@ -357,7 +385,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       continue;
     }
 
-    // 4. Heal with Mend or current Fountain when low HP
+    // 4. Heal with Mend or Fountain on current tile when hurt
     if (state.hp <= 3 && state.scrolls.some((s) => s.kind === 'mend')) {
       state = useMendScroll(state);
       continue;
@@ -377,7 +405,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     const monsterKeys = Object.keys(reachable.attackableMonsters) as TileKey[];
     const currentAtk = getWeaponsAtk(state.weapons);
 
-    // 5. Walk to a revealed Fountain if hurt
+    // 5. Walk to a revealed Fountain if hurt (even across portals!)
     if (state.hp <= cfg.fountainHpThreshold) {
       const fKey = safeKeys.find((k) => k !== state.heroKey && state.tiles[k].fountain?.active);
       if (fKey) {
@@ -386,7 +414,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       }
     }
 
-    // 6. Challenge the Boss once ready (including buffs)
+    // 6. Challenge revealed Boss if ready
     if (monsterKeys.includes(state.bossKey)) {
       const boss = state.tiles[state.bossKey].monster!;
       const buffs = state.scrolls.filter(
@@ -412,44 +440,66 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       }
     }
 
-    // 7. Go read a reachable unread Book
+    // Highest zone currently visible to the player on any revealed tile
+    const maxRevealedZoneRank = Math.max(
+      ...Object.values(state.tiles)
+        .filter((t) => t.revealed)
+        .map((t) => ZONE_RANK[t.zone])
+    );
+
+    // 7. Read a reachable unread Book (preferring same/higher zone, rush skips lower-zone backtrack)
     if (cfg.preferBooks) {
-      const bKey = safeKeys.find(
-        (k) => k !== state.heroKey && state.tiles[k].book && !state.tiles[k].book!.read
-      );
-      if (bKey) {
-        state = moveToSafeTile(state, bKey);
+      const bookCandidates = safeKeys
+        .filter((k) => k !== state.heroKey && state.tiles[k].book && !state.tiles[k].book!.read)
+        .filter(
+          (k) =>
+            profile !== 'rush' ||
+            ZONE_RANK[state.tiles[k].zone] >= ZONE_RANK[curTile.zone] ||
+            reachable.safePaths[k].length <= 3
+        )
+        .sort((a, b) => reachable.safePaths[a].length - reachable.safePaths[b].length);
+      if (bookCandidates.length > 0) {
+        state = moveToSafeTile(state, bookCandidates[0]);
         continue;
       }
     }
 
-    // 8. Go open a reachable Chest if holding a Key
+    // 8. Open a reachable Chest when holding a Key
     if (cfg.preferChests && state.keys > 0) {
-      const cKey = safeKeys.find(
-        (k) => k !== state.heroKey && state.tiles[k].chest && !state.tiles[k].chest!.opened
-      );
-      if (cKey) {
-        state = moveToSafeTile(state, cKey);
+      const chestCandidates = safeKeys
+        .filter((k) => k !== state.heroKey && state.tiles[k].chest && !state.tiles[k].chest!.opened)
+        .sort((a, b) => reachable.safePaths[a].length - reachable.safePaths[b].length);
+      if (chestCandidates.length > 0) {
+        state = moveToSafeTile(state, chestCandidates[0]);
         continue;
       }
     }
 
     const exploreKeys = safeKeys.filter((k) => k !== state.heroKey && !state.tiles[k].visited);
 
-    // 9. Rush profile: push outward (highest distance from Start) toward Boss Lair, skipping side rooms
+    // 9. Pure zone-color wayfinding (Green -> Gray -> Black)
     if (profile === 'rush') {
-      const outwardExplore = exploreKeys
+      // Strongly prefer unvisited safe rooms in the HIGHEST revealed zone with unrevealed doors
+      const frontier = exploreKeys
         .filter((k) => hasUnrevealedDoor(state, k) || state.tiles[k].book || state.tiles[k].portal)
-        .sort((a, b) => state.tiles[b].distance - state.tiles[a].distance);
+        .sort((a, b) => {
+          const zDiff = ZONE_RANK[state.tiles[b].zone] - ZONE_RANK[state.tiles[a].zone];
+          if (zDiff !== 0) return zDiff;
+          return reachable.safePaths[a].length - reachable.safePaths[b].length;
+        });
 
-      if (outwardExplore.length > 0 && !monsterKeys.includes(state.bossKey)) {
-        state = moveToSafeTile(state, outwardExplore[0]);
+      const bestFrontier = frontier[0];
+      const frontierInHighestZone =
+        bestFrontier && ZONE_RANK[state.tiles[bestFrontier].zone] >= maxRevealedZoneRank;
+
+      if (frontierInHighestZone && !monsterKeys.includes(state.bossKey)) {
+        state = moveToSafeTile(state, bestFrontier);
         relaxBonus = 0;
         continue;
       }
 
-      const needsUpgrade = currentAtk < 4 || state.scrolls.length < 2;
-      const rushFights = monsterKeys
+      // If no safe frontier in highest zone yet, try breaking through a monster in highest zone
+      const zoneFights = monsterKeys
         .filter((k) => k !== state.bossKey)
         .map((k) => {
           const m = state.tiles[k].monster!;
@@ -461,43 +511,66 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
             trinkets: state.trinkets,
             bloodPact: false,
           });
-          // Strongly prefer outward monsters that open path toward Boss
           return {
             key: k,
-            dist: state.tiles[k].distance,
+            zoneRank: ZONE_RANK[state.tiles[k].zone],
             winPct: odds.winPct,
-            isUpgrade:
-              m.loot.type === 'weapon' &&
-              m.loot.weapon.atk >
-                (state.weapons.length < 2 ? 0 : Math.min(...state.weapons.map((w) => w.atk))),
+            hasDoor: hasUnrevealedDoor(state, k),
           };
         })
-        .sort((a, b) => b.dist - a.dist || b.winPct - a.winPct);
+        .sort((a, b) => {
+          if (a.zoneRank !== b.zoneRank) return b.zoneRank - a.zoneRank;
+          if (a.hasDoor !== b.hasDoor) return a.hasDoor ? -1 : 1;
+          return b.winPct - a.winPct;
+        });
 
-      if (outwardExplore.length === 0 || needsUpgrade) {
-        const target = rushFights.find(
-          (c) =>
-            c.winPct >= cfg.fightThreshold - relaxBonus &&
-            (outwardExplore.length === 0 || c.isUpgrade || c.dist >= state.tiles[state.heroKey].distance)
-        );
-        if (target) {
-          const res = executeCombat(state, target.key, false, combatRng);
-          state = res.state;
-          deathCause = res.deathCause;
-          relaxBonus = 0;
-          continue;
-        }
+      const topRushFight = zoneFights.find(
+        (c) =>
+          c.winPct >= cfg.fightThreshold - relaxBonus &&
+          (c.zoneRank >= maxRevealedZoneRank - 1 || currentAtk < 4)
+      );
+
+      if (topRushFight && (!bestFrontier || !frontierInHighestZone)) {
+        const res = executeCombat(state, topRushFight.key, false, combatRng);
+        state = res.state;
+        deathCause = res.deathCause;
+        relaxBonus = 0;
+        continue;
       }
 
-      if (outwardExplore.length > 0) {
-        state = moveToSafeTile(state, outwardExplore[0]);
+      if (bestFrontier) {
+        state = moveToSafeTile(state, bestFrontier);
+        relaxBonus = 0;
+        continue;
+      }
+    } else if (profile === 'balanced') {
+      // Balanced moves forward through zones naturally (prefers zone >= current zone with doors)
+      const forwardExplore = exploreKeys
+        .filter((k) => ZONE_RANK[state.tiles[k].zone] >= ZONE_RANK[curTile.zone] || hasUnrevealedDoor(state, k))
+        .sort((a, b) => {
+          const zDiff = ZONE_RANK[state.tiles[b].zone] - ZONE_RANK[state.tiles[a].zone];
+          if (zDiff !== 0) return zDiff;
+          return reachable.safePaths[a].length - reachable.safePaths[b].length;
+        });
+      if (forwardExplore.length > 0 && currentAtk >= 2) {
+        state = moveToSafeTile(state, forwardExplore[0]);
+        relaxBonus = 0;
+        continue;
+      }
+      if (exploreKeys.length > 0) {
+        exploreKeys.sort((a, b) => reachable.safePaths[a].length - reachable.safePaths[b].length);
+        state = moveToSafeTile(state, exploreKeys[0]);
         relaxBonus = 0;
         continue;
       }
     } else {
-      // Cautious & Balanced: explore nearest unvisited safe tile first
+      // Cautious clears nearest unvisited rooms first (thorough gearing before pushing Lava)
       if (exploreKeys.length > 0) {
-        exploreKeys.sort((a, b) => reachable.safePaths[a].length - reachable.safePaths[b].length);
+        exploreKeys.sort((a, b) => {
+          const zDiff = ZONE_RANK[state.tiles[a].zone] - ZONE_RANK[state.tiles[b].zone];
+          if (zDiff !== 0) return zDiff;
+          return reachable.safePaths[a].length - reachable.safePaths[b].length;
+        });
         state = moveToSafeTile(state, exploreKeys[0]);
         relaxBonus = 0;
         continue;
@@ -518,14 +591,11 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
           bloodPact: false,
         });
         let value = odds.winPct;
-        if (m.kind === 'jailer' && state.keys === 0 && cfg.preferChests) value += 12;
-        if (
-          m.loot.type === 'weapon' &&
-          m.loot.weapon.atk >
-            (state.weapons.length < 2 ? 0 : Math.min(...state.weapons.map((w) => w.atk)))
-        ) {
-          value += 10;
+        if (profile !== 'cautious') {
+          value += ZONE_RANK[state.tiles[k].zone] * 10;
+          if (hasUnrevealedDoor(state, k)) value += 8;
         }
+        if (m.kind === 'jailer' && state.keys === 0 && cfg.preferChests) value += 12;
         return { key: k, winPct: odds.winPct, value };
       })
       .sort((a, b) => b.value - a.value);
@@ -539,7 +609,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       continue;
     }
 
-    // 11. Explore any remaining unvisited safe room
+    // 11. Fallback explore any remaining unvisited safe tile
     if (exploreKeys.length > 0) {
       exploreKeys.sort((a, b) => reachable.safePaths[a].length - reachable.safePaths[b].length);
       state = moveToSafeTile(state, exploreKeys[0]);
@@ -547,7 +617,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       continue;
     }
 
-    // 12. Gradually relax thresholds if blocked
+    // 12. Relax thresholds if blocked
     if (fightCandidates.length > 0 || monsterKeys.includes(state.bossKey)) {
       relaxBonus += 15;
       if (relaxBonus > 60) {
@@ -564,7 +634,8 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     break;
   }
 
-  const roomsVisited = Object.values(state.tiles).filter((t) => t.visited).length;
+  trackMilestones(state);
+  const roomsVisited = countVisited(state);
   const totalRooms = Object.keys(state.tiles).length;
   const book1Found = Boolean(innerBookKey && state.tiles[innerBookKey]?.visited);
   const bossSpotted = Boolean(state.tiles[state.bossKey]?.revealed);
@@ -581,6 +652,9 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     unvisitedBonus: state.score?.unvisitedRoomBonus ?? 0,
     booksRead: state.stats.booksRead,
     book1Found,
+    roomsToMountains,
+    roomsToLava,
+    roomsToBossSpot,
     bossSpotted,
     bossFought,
     deathCause,
@@ -597,15 +671,16 @@ export function runSimulationBatch(seeds: number[], profile: BotProfile): SimBat
   const results = seeds.map((s) => simulateRun(s, profile));
   const winsList = results.filter((r) => r.victory);
   const bossFoughtList = results.filter((r) => r.bossFought);
+  const mtnsList = results.filter((r) => r.roomsToMountains !== null);
+  const lavaList = results.filter((r) => r.roomsToLava !== null);
+  const bossSpotList = results.filter((r) => r.roomsToBossSpot !== null);
   const timeouts = results.filter((r) => r.timedOut).length;
 
   const avg = (arr: number[]) => (arr.length === 0 ? 0 : arr.reduce((a, b) => a + b, 0) / arr.length);
 
   const deathBreakdown = { early: 0, mid: 0, elite: 0, boss: 0 };
   for (const r of results) {
-    if (r.deathCause !== 'none') {
-      deathBreakdown[r.deathCause] += 1;
-    }
+    if (r.deathCause !== 'none') deathBreakdown[r.deathCause] += 1;
   }
 
   const skillMap = new Map<SkillId, { picks: number; wins: number }>();
@@ -640,8 +715,13 @@ export function runSimulationBatch(seeds: number[], profile: BotProfile): SimBat
     maxScoreWin: winsList.length > 0 ? Math.max(...winsList.map((r) => r.score)) : 0,
     book1FoundPct: avg(results.map((r) => (r.book1Found ? 1 : 0))),
     avgBooksRead: avg(results.map((r) => r.booksRead)),
-    bossSpottedPct: avg(results.map((r) => (r.bossSpotted ? 1 : 0))),
-    bossFoughtPct: avg(results.map((r) => (r.bossFought ? 1 : 0))),
+    reachedMountainsPct: results.length > 0 ? mtnsList.length / results.length : 0,
+    avgRoomsToMountains: avg(mtnsList.map((r) => r.roomsToMountains!)),
+    reachedLavaPct: results.length > 0 ? lavaList.length / results.length : 0,
+    avgRoomsToLava: avg(lavaList.map((r) => r.roomsToLava!)),
+    bossSpottedPct: results.length > 0 ? bossSpotList.length / results.length : 0,
+    avgRoomsToBossSpot: avg(bossSpotList.map((r) => r.roomsToBossSpot!)),
+    bossFoughtPct: results.length > 0 ? bossFoughtList.length / results.length : 0,
     bossKillRateWhenFought:
       bossFoughtList.length > 0 ? winsList.length / bossFoughtList.length : 0,
     avgChestsOpened: avg(results.map((r) => r.chestsOpened)),

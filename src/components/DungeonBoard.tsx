@@ -8,10 +8,12 @@ import {
 import { calculateCombatOdds, getThreatTier } from '../game/odds';
 import {
   DIR_OFFSET,
+  ZONE_RANK,
   toTileKey,
   type GameState,
   type LootDrop,
   type TileKey,
+  type ZoneId,
 } from '../game/types';
 import {
   AdventurerIcon,
@@ -26,7 +28,7 @@ import {
 const TILE_SIZE = 92;
 const GAP = 14;
 const STEP = TILE_SIZE + GAP;
-const ORIGIN_PX = 500; // Large virtual canvas center so coordinates are always positive
+const ORIGIN_PX = 1400; // Large virtual canvas center so varied 3-biome maps stay positive
 
 interface DungeonBoardProps {
   state: GameState;
@@ -263,11 +265,17 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
       if (neighbor.revealed && (dir === 'W' || dir === 'N')) continue;
 
       const lit = tile.visited && neighbor.visited;
+      const deeperZone: ZoneId = !neighbor.revealed
+        ? tile.zone
+        : ZONE_RANK[neighbor.zone] >= ZONE_RANK[tile.zone]
+          ? neighbor.zone
+          : tile.zone;
+      const zoneCls = `door-zone-${deeperZone}`;
       if (dir === 'E') {
         doorwayElements.push(
           <div
             key={`d_${tile.key}_E`}
-            className={`door-stub h ${lit ? 'lit' : ''}`}
+            className={`door-stub h ${zoneCls} ${lit ? 'lit' : ''}`}
             style={{ left: tx + TILE_SIZE - 2, top: ty + TILE_SIZE / 2 - 10, width: GAP + 4 }}
           />
         );
@@ -275,7 +283,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
         doorwayElements.push(
           <div
             key={`d_${tile.key}_W`}
-            className={`door-stub h ${lit ? 'lit' : ''}`}
+            className={`door-stub h ${zoneCls} ${lit ? 'lit' : ''}`}
             style={{ left: tx - GAP - 2, top: ty + TILE_SIZE / 2 - 10, width: GAP + 4 }}
           />
         );
@@ -283,7 +291,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
         doorwayElements.push(
           <div
             key={`d_${tile.key}_S`}
-            className={`door-stub v ${lit ? 'lit' : ''}`}
+            className={`door-stub v ${zoneCls} ${lit ? 'lit' : ''}`}
             style={{ left: tx + TILE_SIZE / 2 - 10, top: ty + TILE_SIZE - 2, height: GAP + 4 }}
           />
         );
@@ -291,7 +299,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
         doorwayElements.push(
           <div
             key={`d_${tile.key}_N`}
-            className={`door-stub v ${lit ? 'lit' : ''}`}
+            className={`door-stub v ${zoneCls} ${lit ? 'lit' : ''}`}
             style={{ left: tx + TILE_SIZE / 2 - 10, top: ty - GAP - 2, height: GAP + 4 }}
           />
         );
@@ -354,7 +362,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
           const isSafeReachable = Boolean(reachable.safePaths[tile.key]) && !isHeroHere && !state.blinkMode;
           const isBlinkTarget = Boolean(blinkTargets?.has(tile.key));
 
-          const cls = ['tile'];
+          const cls = ['tile', `tile-zone-${tile.zone}`];
           cls.push(tile.visited ? 'tile-visited' : 'tile-revealed');
           if (tile.kind === 'entrance') cls.push('tile-entrance');
           if (hasMonster && tile.monster?.isBoss) cls.push('tile-boss');
@@ -459,7 +467,9 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                     <span className="tile-label">Start</span>
                   </>
                 ) : (
-                  <span style={{ opacity: 0.16, fontSize: 16 }}>•</span>
+                  <span className={`biome-glyph biome-${tile.zone}`} aria-hidden="true">
+                    {tile.zone === 'valley' ? '☘' : tile.zone === 'mountains' ? '◆' : '✦'}
+                  </span>
                 )}
 
                 {!hasMonster && tile.floorLoot.length > 0 && (

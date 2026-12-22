@@ -48,39 +48,60 @@ function fixedRng(...values: number[]) {
 const dieVal = (face: number) => (face - 1) / 6 + 0.01;
 
 describe('generateDungeon invariants', () => {
-  it('produces valid, symmetric, looped 32-tile floors with 2 distinct Books across 50 seeds', () => {
+  it('produces valid 46-tile 3-biome floors with 2 spaced passes across 50 seeds', () => {
     for (let s = 1000; s < 1050; s++) {
       const { tiles, bossKey } = generateDungeon(s);
       const keys = Object.keys(tiles) as TileKey[];
-      expect(keys.length).toBe(32);
+      expect(keys.length).toBe(46);
+
+      let valleyCount = 0;
+      let mountainsCount = 0;
+      let lavaCount = 0;
+      let vmDoors = 0;
+      let mlDoors = 0;
+      let vlDoors = 0;
 
       let bossCount = 0;
       let fountainCount = 0;
       let portalCount = 0;
       let chestCount = 0;
       let bookCount = 0;
-      let innerBook = false;
-      let midBook = false;
+      let valleyBook = false;
+      let mtnsBook = false;
       let jailerCount = 0;
       const chestTrinkets = new Set<string>();
+      const chestZones = new Set<string>();
+      const portalZones = new Set<string>();
+      const fountainZones = new Set<string>();
       const bookSkills = new Set<string>();
       let directedEdges = 0;
 
       for (const k of keys) {
         const t = tiles[k];
+        if (t.zone === 'valley') valleyCount += 1;
+        else if (t.zone === 'mountains') mountainsCount += 1;
+        else lavaCount += 1;
+
         if (t.monster?.isBoss) bossCount += 1;
-        if (t.fountain?.active) fountainCount += 1;
-        if (t.portal) portalCount += 1;
+        if (t.fountain?.active) {
+          fountainCount += 1;
+          fountainZones.add(t.zone);
+        }
+        if (t.portal) {
+          portalCount += 1;
+          portalZones.add(t.zone);
+        }
         if (t.chest) {
           chestCount += 1;
           chestTrinkets.add(t.chest.trinketId);
+          chestZones.add(t.zone);
         }
         if (t.book) {
           bookCount += 1;
           expect(t.book.options.length).toBe(3);
           for (const sk of t.book.options) bookSkills.add(sk);
-          if (t.distance <= 2) innerBook = true;
-          if (t.distance >= 3 && t.distance <= 4) midBook = true;
+          if (t.zone === 'valley') valleyBook = true;
+          if (t.zone === 'mountains') mtnsBook = true;
         }
         if (t.monster?.kind === 'jailer') jailerCount += 1;
 
@@ -91,26 +112,46 @@ describe('generateDungeon invariants', () => {
             directedEdges += 1;
             expect(neighbor).toBeDefined();
             expect(neighbor.doors[OPPOSITE_DIR[dir]]).toBe(true);
+            if (t.zone !== neighbor.zone) {
+              if (t.zone === 'valley' && neighbor.zone === 'mountains') vmDoors += 1;
+              else if (t.zone === 'mountains' && neighbor.zone === 'lava') mlDoors += 1;
+              else if (
+                (t.zone === 'valley' && neighbor.zone === 'lava') ||
+                (t.zone === 'lava' && neighbor.zone === 'valley')
+              ) {
+                vlDoors += 1;
+              }
+            }
           } else if (neighbor) {
             expect(neighbor.doors[OPPOSITE_DIR[dir]]).toBe(false);
           }
         }
       }
 
+      expect(valleyCount).toBe(15);
+      expect(mountainsCount).toBe(16);
+      expect(lavaCount).toBe(15);
+      expect(vmDoors).toBe(2);
+      expect(mlDoors).toBe(2);
+      expect(vlDoors).toBe(0);
+
       expect(bossCount).toBe(1);
       expect(tiles[bossKey].monster?.isBoss).toBe(true);
+      expect(tiles[bossKey].zone).toBe('lava');
       expect(fountainCount).toBe(2);
+      expect(fountainZones.has('valley') && fountainZones.has('mountains')).toBe(true);
       expect(portalCount).toBe(3);
+      expect(portalZones.size).toBe(3);
       expect(chestCount).toBe(3);
+      expect(chestZones.size).toBe(3);
       expect(chestTrinkets.size).toBe(3);
       expect(bookCount).toBe(2);
-      expect(innerBook).toBe(true);
-      expect(midBook).toBe(true);
+      expect(valleyBook && mtnsBook).toBe(true);
       expect(bookSkills.size).toBe(6);
       expect(jailerCount).toBeGreaterThanOrEqual(chestCount);
 
       const loops = directedEdges / 2 - keys.length + 1;
-      expect(loops).toBeGreaterThanOrEqual(7);
+      expect(loops).toBeGreaterThanOrEqual(10);
 
       const visited = new Set<TileKey>([toTileKey(0, 0)]);
       const queue: TileKey[] = [toTileKey(0, 0)];
@@ -125,7 +166,7 @@ describe('generateDungeon invariants', () => {
           }
         }
       }
-      expect(visited.size).toBe(32);
+      expect(visited.size).toBe(46);
 
       const weak = new Set<TileKey>();
       const seen = new Set<TileKey>([toTileKey(0, 0)]);
@@ -657,5 +698,7 @@ describe('books, combat, fountains, chests, scoring & simulator', () => {
     expect(rush.runs).toBe(30);
     expect(cautious.timeouts).toBe(0);
     expect(rush.timeouts).toBe(0);
+    expect(cautious.bossSpottedPct).toBeGreaterThan(0.8);
+    expect(rush.bossSpottedPct).toBeGreaterThan(0.8);
   });
 });

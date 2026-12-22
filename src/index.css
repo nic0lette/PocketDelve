@@ -269,6 +269,56 @@ button:disabled {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
+/* Biome palettes: Green Valley -> Gray Mountains -> Black Lava Cave */
+.tile-zone-valley.tile-revealed {
+  background: linear-gradient(145deg, #1b2a1f, #142018);
+  border-color: #36593e;
+}
+
+.tile-zone-valley.tile-visited {
+  background: linear-gradient(145deg, #243b2a, #1b2d20);
+  border-color: #4f855b;
+}
+
+.tile-zone-mountains.tile-revealed {
+  background: linear-gradient(145deg, #262a31, #1d2026);
+  border-color: #4b5260;
+}
+
+.tile-zone-mountains.tile-visited {
+  background: linear-gradient(145deg, #373c46, #2a2e36);
+  border-color: #747e91;
+}
+
+.tile-zone-lava.tile-revealed {
+  background: linear-gradient(145deg, #171012, #0f0a0b);
+  border-color: #5c2620;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55), inset 0 0 16px rgba(239, 68, 68, 0.09);
+}
+
+.tile-zone-lava.tile-visited {
+  background: linear-gradient(145deg, #211517, #140c0d);
+  border-color: #9e3d2b;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6), inset 0 0 18px rgba(249, 115, 22, 0.14);
+}
+
+.biome-glyph {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.biome-valley {
+  color: rgba(110, 231, 183, 0.3);
+}
+
+.biome-mountains {
+  color: rgba(203, 213, 225, 0.25);
+}
+
+.biome-lava {
+  color: rgba(251, 146, 60, 0.35);
+}
+
 .tile-entrance {
   border-color: rgba(229, 184, 105, 0.55);
   background: linear-gradient(145deg, #342b28, #241e22);
@@ -562,6 +612,27 @@ button:disabled {
 
 .door-stub.lit {
   background: #8c7897;
+}
+
+.door-stub.door-zone-valley {
+  background: #2f5237;
+}
+.door-stub.door-zone-valley.lit {
+  background: #589365;
+}
+
+.door-stub.door-zone-mountains {
+  background: #464e5c;
+}
+.door-stub.door-zone-mountains.lit {
+  background: #7c879c;
+}
+
+.door-stub.door-zone-lava {
+  background: #5c2720;
+}
+.door-stub.door-zone-lava.lit {
+  background: #b84a33;
 }
 
 .door-stub.h {

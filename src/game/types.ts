@@ -124,7 +124,13 @@ export interface PortalData {
 
 export type TileKind = 'entrance' | 'corridor' | 'monster' | 'fountain' | 'portal' | 'chest' | 'book' | 'boss';
 
-export type Ring = 'inner' | 'mid' | 'outer';
+export type ZoneId = 'valley' | 'mountains' | 'lava';
+
+export const ZONE_RANK: Record<ZoneId, number> = {
+  valley: 0,
+  mountains: 1,
+  lava: 2,
+};
 
 export interface Tile {
   key: TileKey;
@@ -132,7 +138,7 @@ export interface Tile {
   y: number;
   doors: Record<Direction, boolean>;
   kind: TileKind;
-  ring: Ring;
+  zone: ZoneId;
   distance: number;
   revealed: boolean;
   visited: boolean;
