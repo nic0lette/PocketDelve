@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SCROLL_DEFS } from '../game/content';
 import {
-  getAllRevealedSafeKeys,
+  getBanishableMonsterKeys,
   getMysteryDoorNeighborKeys,
   getReachableMap,
 } from '../game/movement';
@@ -34,7 +34,8 @@ interface DungeonBoardProps {
   state: GameState;
   onTapSafeTile: (tileKey: TileKey) => void;
   onTapMonsterTile: (tileKey: TileKey) => void;
-  onCancelBlink: () => void;
+  onBanishMonsterTile: (tileKey: TileKey) => void;
+  onCancelBanish: () => void;
 }
 
 function lootBadgeText(loot: LootDrop): string {
@@ -54,7 +55,8 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
   state,
   onTapSafeTile,
   onTapMonsterTile,
-  onCancelBlink,
+  onBanishMonsterTile,
+  onCancelBanish,
 }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [cam, setCam] = useState({ x: 0, y: 0, scale: 1 });
@@ -71,9 +73,9 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
 
   const reachable = useMemo(() => getReachableMap(state), [state]);
   const mysteryKeys = useMemo(() => new Set(getMysteryDoorNeighborKeys(state.tiles)), [state.tiles]);
-  const blinkTargets = useMemo(
-    () => (state.blinkMode ? new Set(getAllRevealedSafeKeys(state.tiles)) : null),
-    [state.blinkMode, state.tiles]
+  const banishTargets = useMemo(
+    () => (state.banishMode ? new Set(getBanishableMonsterKeys(state.tiles)) : null),
+    [state.banishMode, state.tiles]
   );
 
   const heroTile = state.tiles[state.heroKey];
@@ -126,8 +128,14 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
   const handleTileTap = useCallback(
     (key: TileKey) => {
       if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return;
-      if (state.blinkMode) {
-        if (blinkTargets?.has(key)) onTapSafeTile(key);
+      if (state.banishMode) {
+        const tapped = state.tiles[key];
+        if (
+          banishTargets?.has(key) ||
+          (tapped?.revealed && tapped.monster?.alive && tapped.monster.isBoss)
+        ) {
+          onBanishMonsterTile(key);
+        }
         return;
       }
       if (reachable.attackableMonsters[key]) {
@@ -138,7 +146,18 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
         onTapSafeTile(key);
       }
     },
-    [state.phase, state.combat, state.modal.type, state.blinkMode, blinkTargets, reachable, onTapMonsterTile, onTapSafeTile]
+    [
+      state.phase,
+      state.combat,
+      state.modal.type,
+      state.banishMode,
+      state.tiles,
+      banishTargets,
+      reachable,
+      onBanishMonsterTile,
+      onTapMonsterTile,
+      onTapSafeTile,
+    ]
   );
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -320,10 +339,10 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
       onPointerCancel={onPointerUpOrCancel}
       onWheel={onWheel}
     >
-      {state.blinkMode && (
-        <div className="blink-banner">
-          <span>Tap any glowing safe room</span>
-          <button className="blink-cancel" onClick={onCancelBlink}>
+      {state.banishMode && (
+        <div className="banish-banner">
+          <span>Tap a monster to banish (no loot)</span>
+          <button className="banish-cancel" onClick={onCancelBanish}>
             Cancel
           </button>
         </div>
@@ -358,9 +377,9 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
 
           const hasMonster = Boolean(tile.monster && tile.monster.alive);
           const isHeroHere = tile.key === state.heroKey;
-          const isAttackable = Boolean(reachable.attackableMonsters[tile.key]);
-          const isSafeReachable = Boolean(reachable.safePaths[tile.key]) && !isHeroHere && !state.blinkMode;
-          const isBlinkTarget = Boolean(blinkTargets?.has(tile.key));
+          const isAttackable = Boolean(reachable.attackableMonsters[tile.key]) && !state.banishMode;
+          const isSafeReachable = Boolean(reachable.safePaths[tile.key]) && !isHeroHere && !state.banishMode;
+          const isBanishTarget = Boolean(banishTargets?.has(tile.key));
 
           const cls = ['tile', `tile-zone-${tile.zone}`];
           cls.push(tile.visited ? 'tile-visited' : 'tile-revealed');
@@ -371,7 +390,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
           if (tile.chest && !tile.chest.opened) cls.push('tile-chest-closed');
           if (tile.book && !tile.book.read) cls.push('tile-book-unread');
           if (isHeroHere) cls.push('tile-hero-here');
-          if (isBlinkTarget) cls.push('tile-blink-target');
+          if (isBanishTarget) cls.push('tile-banish-target');
           else if (isAttackable) cls.push('tile-attackable');
           else if (isSafeReachable) cls.push('tile-reachable');
 

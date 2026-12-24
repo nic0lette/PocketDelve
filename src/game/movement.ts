@@ -1,10 +1,12 @@
 import {
   DIR_OFFSET,
   DIRECTIONS,
+  ZONE_RANK,
   toTileKey,
   type GameState,
   type Tile,
   type TileKey,
+  type ZoneId,
 } from './types';
 
 export function hasLivingMonster(tile: Tile): boolean {
@@ -50,25 +52,51 @@ export interface ReachableMap {
   attackableMonsters: Record<TileKey, { approachKey: TileKey; path: TileKey[] }>;
 }
 
-export function getLinkedPortalKeys(tiles: Record<TileKey, Tile>): TileKey[] {
-  const activated: TileKey[] = [];
-  for (const key of Object.keys(tiles) as TileKey[]) {
-    if (tiles[key].portal?.activated) {
-      activated.push(key);
-    }
-  }
-  return activated.length >= 2 ? activated : [];
+export interface PortalTarget {
+  key: TileKey;
+  label: string;
+  zone: ZoneId;
+  revealed: boolean;
+  activated: boolean;
 }
 
 /**
- * Computes shortest safe movement paths (using linked activated portals when shorter,
+ * Progressive portal links: α (Valley) ↔ β (Mountains) ↔ γ (Lava).
+ * Returns adjacent-biome portals ordered by zone rank ascending.
+ */
+export function getProgressivePortalTargets(
+  tiles: Record<TileKey, Tile>,
+  fromKey: TileKey
+): PortalTarget[] {
+  const fromTile = tiles[fromKey];
+  if (!fromTile?.portal) return [];
+  const fromRank = ZONE_RANK[fromTile.zone];
+  const targets: PortalTarget[] = [];
+  for (const key of Object.keys(tiles) as TileKey[]) {
+    if (key === fromKey) continue;
+    const t = tiles[key];
+    if (!t.portal) continue;
+    if (Math.abs(ZONE_RANK[t.zone] - fromRank) === 1) {
+      targets.push({
+        key,
+        label: t.portal.label,
+        zone: t.zone,
+        revealed: t.revealed,
+        activated: t.portal.activated,
+      });
+    }
+  }
+  return targets.sort((a, b) => ZONE_RANK[a.zone] - ZONE_RANK[b.zone]);
+}
+
+/**
+ * Computes shortest safe movement paths (using progressive activated portals when shorter,
  * and allowing Shadowstep to transit through living monsters)
  * and all reachable living monsters along with their nearest approach safe tile.
  */
 export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'skills'>): ReachableMap {
   const { tiles, heroKey, skills } = state;
   const canShadowstep = skills.includes('shadowstep');
-  const linkedPortals = getLinkedPortalKeys(tiles);
 
   const safePaths: Record<TileKey, TileKey[]> = { [heroKey]: [heroKey] };
   const dist: Record<TileKey, number> = { [heroKey]: 0 };
@@ -94,11 +122,11 @@ export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'sk
       neighbors.push(nextKey);
     }
 
-    // Linked portal jump (only allowed from an activated portal)
-    if (curTile.portal?.activated && linkedPortals.length >= 2) {
-      for (const pKey of linkedPortals) {
-        if (pKey !== curKey && tiles[pKey]?.revealed) {
-          neighbors.push(pKey);
+    // Progressive portal jump: from an activated portal to any revealed adjacent-tier portal
+    if (curTile.portal?.activated) {
+      for (const target of getProgressivePortalTargets(tiles, curKey)) {
+        if (target.revealed) {
+          neighbors.push(target.key);
         }
       }
     }
@@ -166,8 +194,9 @@ export function getMysteryDoorNeighborKeys(tiles: Record<TileKey, Tile>): TileKe
   return Array.from(result);
 }
 
-export function getAllRevealedSafeKeys(tiles: Record<TileKey, Tile>): TileKey[] {
-  return (Object.keys(tiles) as TileKey[]).filter(
-    (k) => tiles[k].revealed && !hasLivingMonster(tiles[k])
-  );
+export function getBanishableMonsterKeys(tiles: Record<TileKey, Tile>): TileKey[] {
+  return (Object.keys(tiles) as TileKey[]).filter((k) => {
+    const m = tiles[k].monster;
+    return Boolean(tiles[k].revealed && m && m.alive && !m.isBoss);
+  });
 }

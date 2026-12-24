@@ -13,7 +13,13 @@ import {
   makeScroll,
 } from './content';
 import { generateDungeon } from './generator';
-import { computeRevealedTiles, getReachableMap, getSightDepth, hasLivingMonster } from './movement';
+import {
+  computeRevealedTiles,
+  getBanishableMonsterKeys,
+  getProgressivePortalTargets,
+  getReachableMap,
+  getSightDepth,
+} from './movement';
 import { calculateBaseBonus } from './odds';
 import { randomSeed, type Rng } from './rng';
 import {
@@ -30,10 +36,17 @@ import {
   type TileKey,
   type TrinketId,
   type Weapon,
+  type ZoneId,
 } from './types';
 
 const STATS_STORAGE_KEY = 'pocket_delve_stats_v2';
 const SETTINGS_STORAGE_KEY = 'pocket_delve_settings_v1';
+
+const ZONE_NAMES: Record<ZoneId, string> = {
+  valley: 'Valley',
+  mountains: 'Mountains',
+  lava: 'Lava',
+};
 
 export function defaultSettings(): GameSettings {
   return { autoUpgradeWeapons: true };
@@ -229,7 +242,7 @@ export function createInitialState(seed?: number, settings?: Partial<GameSetting
     combat: null,
     modal: { type: 'none' },
     pendingLootQueue: [],
-    blinkMode: false,
+    banishMode: false,
     autoUpgradeWeapons: resolvedSettings.autoUpgradeWeapons,
     stats: {
       monstersSlain: 0,
@@ -287,7 +300,11 @@ export function calculateScore(state: GameState): ScoreBreakdown {
   };
 }
 
-function landOnTile(state: GameState, targetKey: TileKey): GameState {
+function landOnTile(
+  state: GameState,
+  targetKey: TileKey,
+  options?: { suppressPortalToast?: boolean }
+): GameState {
   const tiles = revealAround(state.tiles, targetKey, getSightDepth(state));
   const tile = tiles[targetKey];
   tile.visited = true;
@@ -297,27 +314,57 @@ function landOnTile(state: GameState, targetKey: TileKey): GameState {
     ...state,
     heroKey: targetKey,
     tiles,
-    blinkMode: false,
+    banishMode: false,
   };
 
   if (tile.portal && !tile.portal.activated) {
     const updatedTiles = cloneTiles(next.tiles);
     updatedTiles[targetKey].portal!.activated = true;
     next = { ...next, tiles: updatedTiles };
-    const litCount = Object.values(updatedTiles).filter((t) => t.portal?.activated).length;
-    if (litCount >= 2) {
-      next = addToast(next, `Portal ${tile.portal.label} linked! Tap any lit portal to warp.`, 'info');
-    } else {
-      next = addToast(next, `Portal ${tile.portal.label} lit. Find another to link!`, 'info');
+    if (!options?.suppressPortalToast) {
+      const targets = getProgressivePortalTargets(updatedTiles, targetKey);
+      if (targets.some((t) => !t.revealed)) {
+        next = addToast(next, `Portal ${tile.portal.label} lit! Use the bar below to warp through.`, 'info');
+      } else {
+        next = addToast(next, `Portal ${tile.portal.label} linked! Tap any lit portal to warp.`, 'info');
+      }
     }
   }
 
   return next;
 }
 
+export function warpThroughPortal(state: GameState, destinationKey: TileKey): GameState {
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
+  const curTile = state.tiles[state.heroKey];
+  if (!curTile?.portal) return state;
+
+  const dest = getProgressivePortalTargets(state.tiles, state.heroKey).find(
+    (t) => t.key === destinationKey
+  );
+  if (!dest) return state;
+
+  const wasUnrevealed = !dest.revealed;
+  const fromLabel = curTile.portal.label;
+
+  let baseState: GameState = { ...state, banishMode: false };
+  if (!curTile.portal.activated) {
+    const tiles = cloneTiles(baseState.tiles);
+    tiles[state.heroKey].portal!.activated = true;
+    baseState = { ...baseState, tiles };
+  }
+
+  let next = landOnTile(baseState, destinationKey, { suppressPortalToast: true });
+  if (wasUnrevealed) {
+    next = addToast(next, `Warped ${fromLabel} → ${dest.label} (${ZONE_NAMES[dest.zone]})!`, 'good');
+  } else {
+    next = addToast(next, `Warped to Portal ${dest.label} (${ZONE_NAMES[dest.zone]}).`, 'info');
+  }
+  return next;
+}
+
 export function moveToSafeTile(state: GameState, targetKey: TileKey): GameState {
   if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
-  if (state.blinkMode) return executeBlink(state, targetKey);
 
   const { safePaths } = getReachableMap(state);
   if (!safePaths[targetKey]) return state;
@@ -326,29 +373,40 @@ export function moveToSafeTile(state: GameState, targetKey: TileKey): GameState 
   return landOnTile(state, targetKey);
 }
 
-export function startBlinkMode(state: GameState): GameState {
+export function startBanishMode(state: GameState): GameState {
   if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
-  const hasBlink = state.scrolls.some((s) => s.kind === 'blink');
-  if (!hasBlink) return state;
-  return { ...state, blinkMode: !state.blinkMode };
+  if (state.banishMode) return { ...state, banishMode: false };
+  const hasBanish = state.scrolls.some((s) => s.kind === 'banish');
+  if (!hasBanish) return state;
+  if (getBanishableMonsterKeys(state.tiles).length === 0) {
+    return addToast(state, 'No non-boss monsters revealed to banish.', 'warn');
+  }
+  return { ...state, banishMode: true };
 }
 
-export function cancelBlinkMode(state: GameState): GameState {
-  if (!state.blinkMode) return state;
-  return { ...state, blinkMode: false };
+export function cancelBanishMode(state: GameState): GameState {
+  if (!state.banishMode) return state;
+  return { ...state, banishMode: false };
 }
 
-export function executeBlink(state: GameState, targetKey: TileKey): GameState {
-  if (!state.blinkMode) return state;
+export function executeBanish(state: GameState, targetKey: TileKey): GameState {
+  if (!state.banishMode) return state;
   const target = state.tiles[targetKey];
-  if (!target || !target.revealed || hasLivingMonster(target)) return state;
-  const idx = state.scrolls.findIndex((s) => s.kind === 'blink');
-  if (idx === -1) return { ...state, blinkMode: false };
+  if (!target || !target.revealed || !target.monster?.alive) return state;
+  if (target.monster.isBoss) {
+    return addToast(state, 'The Vault Wyrm resists Banish!', 'warn');
+  }
+  const idx = state.scrolls.findIndex((s) => s.kind === 'banish');
+  if (idx === -1) return { ...state, banishMode: false };
   const scrolls = [...state.scrolls];
   scrolls.splice(idx, 1);
-  let next: GameState = { ...state, scrolls, blinkMode: false };
-  next = addToast(next, 'Blinked across the dungeon!', 'info');
-  return landOnTile(next, targetKey);
+  const tiles = cloneTiles(state.tiles);
+  tiles[targetKey].monster!.alive = false;
+  return addToast(
+    { ...state, scrolls, tiles, banishMode: false },
+    `Banished ${target.monster.name}! (No loot)`,
+    'info'
+  );
 }
 
 export function useMendScroll(state: GameState): GameState {
@@ -356,12 +414,16 @@ export function useMendScroll(state: GameState): GameState {
   const idx = state.scrolls.findIndex((s) => s.kind === 'mend');
   if (idx === -1) return state;
   if (state.hp >= state.maxHp) {
-    return addToast(state, 'Already at full HP.', 'warn');
+    return addToast({ ...state, banishMode: false }, 'Already at full HP.', 'warn');
   }
   const scrolls = [...state.scrolls];
   scrolls.splice(idx, 1);
   const healed = Math.min(2, state.maxHp - state.hp);
-  return addToast({ ...state, scrolls, hp: state.hp + healed }, `Mend restored +${healed} HP.`, 'good');
+  return addToast(
+    { ...state, scrolls, hp: state.hp + healed, banishMode: false },
+    `Mend restored +${healed} HP.`,
+    'good'
+  );
 }
 
 export function dismissModal(state: GameState): GameState {
@@ -373,7 +435,7 @@ export function dismissModal(state: GameState): GameState {
 
 export function openRulesModal(state: GameState): GameState {
   if (state.combat) return state;
-  return { ...state, modal: { type: 'rules' } };
+  return { ...state, banishMode: false, modal: { type: 'rules' } };
 }
 
 export function drinkFountain(state: GameState): GameState {
@@ -394,6 +456,7 @@ export function drinkFountain(state: GameState): GameState {
     ...state,
     tiles,
     hp: state.maxHp,
+    banishMode: false,
     bucklerReady: state.trinkets.includes('iron_buckler') ? true : state.bucklerReady,
     stats: { ...state.stats, fountainsUsed: state.stats.fountainsUsed + 1 },
   };
@@ -408,7 +471,7 @@ export function openChestModal(state: GameState): GameState {
   if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
   const tile = state.tiles[state.heroKey];
   if (!tile?.chest || tile.chest.opened || state.keys <= 0) return state;
-  return { ...state, modal: { type: 'chest', tileKey: state.heroKey } };
+  return { ...state, banishMode: false, modal: { type: 'chest', tileKey: state.heroKey } };
 }
 
 // ---------- Books of Knowledge ----------
@@ -417,7 +480,7 @@ export function openBookModal(state: GameState): GameState {
   if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
   const tile = state.tiles[state.heroKey];
   if (!tile?.book || tile.book.read) return state;
-  return { ...state, modal: { type: 'book', tileKey: state.heroKey } };
+  return { ...state, banishMode: false, modal: { type: 'book', tileKey: state.heroKey } };
 }
 
 export function chooseBookSkill(state: GameState, skillId: SkillId): GameState {
@@ -451,7 +514,7 @@ export function chooseBookSkill(state: GameState, skillId: SkillId): GameState {
     const updatedScrollSlots = next.scrollSlots + 1;
     const scrolls = [...next.scrolls];
     const updatedTiles = cloneTiles(next.tiles);
-    for (const s of [makeScroll('firebolt', fId), makeScroll('blink', bId)]) {
+    for (const s of [makeScroll('firebolt', fId), makeScroll('banish', bId)]) {
       if (scrolls.length < updatedScrollSlots) {
         scrolls.push(s);
       } else {
@@ -740,7 +803,7 @@ export function openCombat(state: GameState, monsterKey: TileKey): GameState {
     note: null,
   };
 
-  return { ...next, combat, blinkMode: false };
+  return { ...next, combat, banishMode: false };
 }
 
 export function closeCombat(state: GameState): GameState {

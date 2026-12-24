@@ -1,14 +1,22 @@
 import React from 'react';
 import { describeLoot } from '../game/content';
 import { canAutoUpgradeWeapon, getSalvageValue } from '../game/engine';
-import type { GameState, TileKey } from '../game/types';
-import { BookIcon, ChestIcon, FountainIcon, ScrollIcon, SwordIcon } from './Icons';
+import { getProgressivePortalTargets } from '../game/movement';
+import { ZONE_RANK, type GameState, type TileKey, type ZoneId } from '../game/types';
+import { BookIcon, ChestIcon, FountainIcon, PortalIcon, ScrollIcon, SwordIcon } from './Icons';
+
+const ZONE_LABELS: Record<ZoneId, string> = {
+  valley: 'Valley',
+  mountains: 'Mountains',
+  lava: 'Lava',
+};
 
 interface RoomStripProps {
   state: GameState;
   onDrinkFountain: () => void;
   onOpenChest: () => void;
   onOpenBook: () => void;
+  onWarpPortal: (destinationKey: TileKey) => void;
   onTakeFloorLoot: (tileKey: TileKey, idx: number) => void;
   onSalvageFloorLoot: (tileKey: TileKey, idx: number) => void;
 }
@@ -18,6 +26,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
   onDrinkFountain,
   onOpenChest,
   onOpenBook,
+  onWarpPortal,
   onTakeFloorLoot,
   onSalvageFloorLoot,
 }) => {
@@ -29,9 +38,18 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
   const hasActiveFountain = Boolean(tile.fountain?.active);
   const hasClosedChest = Boolean(tile.chest && !tile.chest.opened);
   const hasUnreadBook = Boolean(tile.book && !tile.book.read);
+  const portalTargets = tile.portal ? getProgressivePortalTargets(state.tiles, tile.key) : [];
   const floorLoot = tile.floorLoot;
 
-  if (!hasActiveFountain && !hasClosedChest && !hasUnreadBook && floorLoot.length === 0) return null;
+  if (
+    !hasActiveFountain &&
+    !hasClosedChest &&
+    !hasUnreadBook &&
+    portalTargets.length === 0 &&
+    floorLoot.length === 0
+  ) {
+    return null;
+  }
 
   const needsHeal = state.hp < state.maxHp;
   const needsBuckler = state.trinkets.includes('iron_buckler') && !state.bucklerReady;
@@ -40,6 +58,29 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
 
   return (
     <div className="room-strip" role="region" aria-label="Room actions">
+      {tile.portal && portalTargets.length > 0 && (
+        <div className="room-strip-row">
+          <div className="room-strip-info">
+            <PortalIcon activated={true} size={22} />
+            <span className="room-strip-label">Portal {tile.portal.label}</span>
+          </div>
+          <div className="room-strip-actions">
+            {portalTargets.map((dest) => {
+              const arrow = ZONE_RANK[dest.zone] > ZONE_RANK[tile.zone] ? '→' : '←';
+              return (
+                <button
+                  key={dest.key}
+                  className={`room-strip-btn ${!dest.revealed ? 'primary' : ''}`}
+                  onClick={() => onWarpPortal(dest.key)}
+                >
+                  {arrow} {dest.label} {ZONE_LABELS[dest.zone]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {hasUnreadBook && (
         <div className="room-strip-row">
           <div className="room-strip-info">

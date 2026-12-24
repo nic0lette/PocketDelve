@@ -11,10 +11,12 @@ import {
 import {
   acceptCombatResult,
   calculateScore,
+  cancelBanishMode,
   chooseBookSkill,
   closeCombat,
   createInitialState,
   drinkFountain,
+  executeBanish,
   moveToSafeTile,
   openBookModal,
   openChestChoice,
@@ -24,11 +26,18 @@ import {
   rerollCombat,
   rollCombat,
   salvageFloorLoot,
+  startBanishMode,
   toggleCombatScroll,
+  warpThroughPortal,
   willAutoTakeLoot,
 } from '../engine';
 import { generateDungeon } from '../generator';
-import { computeRevealedTiles, getReachableMap } from '../movement';
+import {
+  computeRevealedTiles,
+  getBanishableMonsterKeys,
+  getProgressivePortalTargets,
+  getReachableMap,
+} from '../movement';
 import { calculateCombatOdds, getThreatTier } from '../odds';
 import { runSimulationBatch } from '../simulator';
 import {
@@ -364,18 +373,110 @@ describe('movement & scouting', () => {
     expect(depth2.length).toBeGreaterThan(depth1.length);
   });
 
-  it('links portals once 2 portals are activated', () => {
+  it('links portals progressively (α ↔ β ↔ γ) and allows one-sided warping', () => {
     const state = createInitialState(12345);
     const portalKeys = (Object.keys(state.tiles) as TileKey[]).filter((k) => state.tiles[k].portal);
     expect(portalKeys.length).toBe(3);
-    state.tiles[portalKeys[0]].revealed = true;
-    state.tiles[portalKeys[0]].portal!.activated = true;
-    state.tiles[portalKeys[1]].revealed = true;
-    state.tiles[portalKeys[1]].portal!.activated = true;
-    state.heroKey = portalKeys[0];
 
-    const reachable = getReachableMap(state);
-    expect(reachable.safePaths[portalKeys[1]]).toBeDefined();
+    const alpha = portalKeys.find((k) => state.tiles[k].zone === 'valley')!;
+    const beta = portalKeys.find((k) => state.tiles[k].zone === 'mountains')!;
+    const gamma = portalKeys.find((k) => state.tiles[k].zone === 'lava')!;
+    expect(alpha && beta && gamma).toBeTruthy();
+
+    // Progressive adjacency: α -> [β], β -> [α, γ], γ -> [β]
+    expect(getProgressivePortalTargets(state.tiles, alpha).map((t) => t.key)).toEqual([beta]);
+    expect(getProgressivePortalTargets(state.tiles, beta).map((t) => t.key)).toEqual([alpha, gamma]);
+    expect(getProgressivePortalTargets(state.tiles, gamma).map((t) => t.key)).toEqual([beta]);
+
+    // Standing on α while β and γ are still unrevealed
+    state.tiles[alpha].revealed = true;
+    state.tiles[alpha].portal!.activated = true;
+    state.tiles[beta].revealed = false;
+    state.tiles[gamma].revealed = false;
+    state.heroKey = alpha;
+
+    // Cannot jump directly α -> γ
+    const skipped = warpThroughPortal(state, gamma);
+    expect(skipped.heroKey).toBe(alpha);
+    expect(skipped.tiles[gamma].revealed).toBe(false);
+
+    // Can warp one-sidedly α -> β even before β is discovered
+    const afterBeta = warpThroughPortal(state, beta);
+    expect(afterBeta.heroKey).toBe(beta);
+    expect(afterBeta.tiles[beta].revealed).toBe(true);
+    expect(afterBeta.tiles[beta].visited).toBe(true);
+    expect(afterBeta.tiles[beta].portal!.activated).toBe(true);
+    // Doorway neighbors around β are revealed too
+    const betaNeighbors = computeRevealedTiles(afterBeta.tiles, beta, 1);
+    for (const nk of betaNeighbors) {
+      expect(afterBeta.tiles[nk].revealed).toBe(true);
+    }
+
+    // Now β <-> α is connected via 1-tap movement
+    const reachFromBeta = getReachableMap(afterBeta);
+    expect(reachFromBeta.safePaths[alpha]).toBeDefined();
+    expect(reachFromBeta.safePaths[gamma]).toBeUndefined();
+
+    // Warping β -> γ connects α <-> β <-> γ across all 3 biomes
+    const afterGamma = warpThroughPortal(afterBeta, gamma);
+    expect(afterGamma.heroKey).toBe(gamma);
+    expect(afterGamma.tiles[gamma].revealed).toBe(true);
+    expect(afterGamma.tiles[gamma].portal!.activated).toBe(true);
+
+    const reachFromGamma = getReachableMap(afterGamma);
+    expect(reachFromGamma.safePaths[beta]).toBeDefined();
+    expect(reachFromGamma.safePaths[alpha]).toBeDefined();
+  });
+
+  it('banishes a revealed non-boss monster with no loot and refuses the boss', () => {
+    let state = createInitialState(12345);
+    // Clear revealed monsters to verify empty-target guard
+    for (const t of Object.values(state.tiles)) {
+      if (t.revealed && t.monster) t.monster.alive = false;
+    }
+    state = { ...state, scrolls: [makeScroll('banish', 'b1')] };
+    const noTarget = startBanishMode(state);
+    expect(noTarget.banishMode).toBe(false);
+    expect(noTarget.toasts.some((t) => t.tone === 'warn')).toBe(true);
+
+    // Fresh state with a revealed non-boss monster
+    let active = createInitialState(12345);
+    const mKey = (Object.keys(active.tiles) as TileKey[]).find(
+      (k) => active.tiles[k].revealed && active.tiles[k].monster?.alive && !active.tiles[k].monster!.isBoss
+    )!;
+    expect(mKey).toBeDefined();
+    active.tiles[active.bossKey].revealed = true;
+    active = { ...active, scrolls: [makeScroll('banish', 'b2')] };
+
+    // Targetable list excludes the Boss
+    const targets = getBanishableMonsterKeys(active.tiles);
+    expect(targets).toContain(mKey);
+    expect(targets).not.toContain(active.bossKey);
+
+    // Enter and cancel banish mode
+    active = startBanishMode(active);
+    expect(active.banishMode).toBe(true);
+    active = cancelBanishMode(active);
+    expect(active.banishMode).toBe(false);
+
+    // Re-enter and try banishing Boss: refused, scroll kept
+    active = startBanishMode(active);
+    const afterBoss = executeBanish(active, active.bossKey);
+    expect(afterBoss.tiles[active.bossKey].monster!.alive).toBe(true);
+    expect(afterBoss.scrolls.some((s) => s.kind === 'banish')).toBe(true);
+    expect(afterBoss.toasts.some((t) => t.text.includes('resists Banish'))).toBe(true);
+
+    // Banish normal monster: consumes scroll, no loot, hero stays, unvisited, slain unchanged
+    const heroBefore = active.heroKey;
+    const afterBanish = executeBanish(active, mKey);
+    expect(afterBanish.banishMode).toBe(false);
+    expect(afterBanish.scrolls.length).toBe(0);
+    expect(afterBanish.tiles[mKey].monster!.alive).toBe(false);
+    expect(afterBanish.tiles[mKey].floorLoot.length).toBe(0);
+    expect(afterBanish.tiles[mKey].visited).toBe(false);
+    expect(afterBanish.heroKey).toBe(heroBefore);
+    expect(afterBanish.stats.monstersSlain).toBe(0);
+    expect(getReachableMap(afterBanish).safePaths[mKey]).toBeDefined();
   });
 
   it('allows Shadowstep skill through living monsters, but blocks blank-slate adventurer', () => {
@@ -448,6 +549,7 @@ describe('books, combat, fountains, chests, scoring & simulator', () => {
     state = chooseBookSkill(state, 'spellweave');
     expect(state.scrollSlots).toBe(4);
     expect(state.scrolls.length).toBe(2);
+    expect(state.scrolls.map((s) => s.kind)).toEqual(['firebolt', 'banish']);
   });
 
   it('wins combat, drops loot, and triggers vampire fang healing on Str 9+', () => {

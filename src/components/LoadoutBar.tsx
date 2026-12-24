@@ -7,10 +7,10 @@ import { AdventurerIcon, KeyIcon, ScrollIcon, SwordIcon } from './Icons';
 interface LoadoutBarProps {
   state: GameState;
   onUseMend: () => void;
-  onToggleBlink: () => void;
+  onToggleBanish: () => void;
 }
 
-export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onToggleBlink }) => {
+export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onToggleBanish }) => {
   const [tip, setTip] = useState<string | null>(null);
   const atk = getWeaponsAtk(state.weapons);
 
@@ -85,17 +85,17 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
             }
             const def = SCROLL_DEFS[s.kind];
             const isUtility = def.usableOutOfCombat;
-            const isActiveBlink = s.kind === 'blink' && state.blinkMode;
+            const isActiveBanish = s.kind === 'banish' && state.banishMode;
 
             return (
               <button
                 key={s.id}
-                className={`slot-box ${isUtility ? 'scroll-ready' : 'filled'} ${isActiveBlink ? 'scroll-active' : ''}`}
+                className={`slot-box ${isUtility ? 'scroll-ready' : 'filled'} ${isActiveBanish ? 'scroll-active' : ''}`}
                 onClick={() => {
                   if (s.kind === 'mend') {
                     onUseMend();
-                  } else if (s.kind === 'blink') {
-                    onToggleBlink();
+                  } else if (s.kind === 'banish') {
+                    onToggleBanish();
                   } else {
                     showTip(`${def.name}: ${def.desc}`);
                   }
