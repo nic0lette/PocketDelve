@@ -39,8 +39,8 @@ export const SKILL_DEFS: Record<SkillId, SkillDef> = {
   spellweave: {
     id: 'spellweave',
     name: 'Spellweave',
-    shortDesc: '+1 slot + Firebolt & Blink',
-    desc: 'Gain +1 Scroll slot (4 total) and receive Firebolt (+2) & Blink scrolls.',
+    shortDesc: '+1 slot + Firebolt & Banish',
+    desc: 'Gain +1 Scroll slot (4 total) and receive Firebolt (+2) & Banish scrolls.',
     color: '#c084fc',
   },
   loaded_die: {
@@ -128,14 +128,14 @@ export const SCROLL_DEFS: Record<ScrollKind, ScrollDef> = {
     usableOutOfCombat: true,
     color: '#4ade80',
   },
-  blink: {
-    kind: 'blink',
-    name: 'Blink',
-    shortLabel: 'TP',
-    desc: 'Teleport to any revealed safe tile on the floor.',
+  banish: {
+    kind: 'banish',
+    name: 'Banish',
+    shortLabel: 'BAN',
+    desc: 'Vanish any revealed non-boss monster from the dungeon (no loot dropped).',
     usableInCombat: false,
     usableOutOfCombat: true,
-    color: '#a78bfa',
+    color: '#c084fc',
   },
 };
 
@@ -246,7 +246,7 @@ export function createMonster(
       case 'mummy':
         loot = {
           type: 'scroll',
-          scroll: makeScroll(pick(rng, ['frost', 'blink', 'charm'] as const), nextId()),
+          scroll: makeScroll(pick(rng, ['frost', 'banish', 'charm'] as const), nextId()),
         };
         break;
       case 'golem':
@@ -281,7 +281,7 @@ export function createChestBundle(rng: Rng, nextId: () => string): ChestRewardBu
     };
   }
   const s1 = makeScroll(pick(rng, ['frost', 'charm'] as const), nextId());
-  const s2 = makeScroll(pick(rng, ['firebolt', 'mend', 'blink'] as const), nextId());
+  const s2 = makeScroll(pick(rng, ['firebolt', 'mend', 'banish'] as const), nextId());
   return {
     label: `${SCROLL_DEFS[s1.kind].name}, ${SCROLL_DEFS[s2.kind].name} + 100◆`,
     scrolls: [s1, s2],

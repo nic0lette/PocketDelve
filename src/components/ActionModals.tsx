@@ -333,7 +333,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
               <strong>Combat (2d6 + ATK):</strong> Threat colors show how tough a monster is (blue → green → yellow → orange → red). Beat its Strength to defeat it outright and drop loot. Stalemate = 0 dmg. Defeat = lose 1 HP (2 from Boss); monsters aren’t weakened between fights. 0 HP ends the run.
             </div>
             <div className="rules-item">
-              <strong>Fountains & Portals:</strong> Fountains restore full HP <em>once</em> then dry up. Visiting 2+ Portals links them for 1-tap warping.
+              <strong>Fountains & Portals:</strong> Fountains restore full HP <em>once</em> then dry up. Portals link progressively (<code>α</code> Valley ↔ <code>β</code> Mountains ↔ <code>γ</code> Lava)—discovering one side lets you warp straight through.
             </div>
             <div className="rules-item">
               <strong>Efficiency Bonus:</strong> Slay the Vault Wyrm (Str 16) to win. Every <em>unvisited</em> room awards <strong>+35</strong> bonus points—rewarding bold, lean routes!

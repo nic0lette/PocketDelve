@@ -34,7 +34,7 @@ export interface Weapon {
   tier: 1 | 2 | 3;
 }
 
-export type ScrollKind = 'firebolt' | 'frost' | 'charm' | 'mend' | 'blink';
+export type ScrollKind = 'firebolt' | 'frost' | 'charm' | 'mend' | 'banish';
 
 export interface ScrollDef {
   kind: ScrollKind;
@@ -260,7 +260,7 @@ export interface GameState {
   combat: ActiveCombat | null;
   modal: ActiveModal;
   pendingLootQueue: PendingLoot[];
-  blinkMode: boolean;
+  banishMode: boolean;
   autoUpgradeWeapons: boolean;
   stats: RunStats;
   score: ScoreBreakdown | null;

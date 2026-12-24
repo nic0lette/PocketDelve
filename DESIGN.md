@@ -20,7 +20,7 @@ A chill, 10–15 minute, mobile-first touch single-floor tile roguelike inspired
   - **Stalemate (`==`):** 0 damage, stay on your approach tile.
   - **Defeat (`<`):** Lose `1 HP` (`2 HP` from Boss); 0 HP ends the run.
 - **One-Use Healing Fountains (2/floor):** 1 in the Valley, 1 in the Mountains (0 in Lava—warp back via Portal!). Restore to full HP once, then run dry forever. Also recharges *Iron Buckler*.
-- **Portals (3/floor):** 1 per region (`α` Valley, `β` Mountains, `γ` Lava). Visiting lights a portal and links it to all other lit portals for 1-tap warping.
+- **Portals (3/floor):** 1 per region (`α` Valley, `β` Mountains, `γ` Lava), linked progressively (`α ↔ β ↔ γ`). Discovering one side lets you warp straight through via the Room Strip; once revealed, 1-tap board movement chains across lit portals.
 - **Locked Chests (3/floor):** 1 per region. Open with 1 Key (dropped by Jailers, 4/floor) to choose between a unique **Dungeon Artifact** or a **Gear + Treasure** bundle.
 - **Efficiency Bonus & Score:** Slay the **Vault Wyrm (Str 16)** to win. Score = `Boss (+500)` + `Unvisited Rooms (+35 each)` + `Treasure` + `Chests (+50 each)` + `Unused Fountains (+75 each)` + `Remaining HP (+25 each)`.
 
@@ -28,7 +28,7 @@ A chill, 10–15 minute, mobile-first touch single-floor tile roguelike inspired
 - **Skills (10):** Second Wind, Shadowstep, Blood Pact, Spellweave, Edge of Fortune, Twin Strike, Surefoot, Keen Eye, Relentless, Iron Resolve.
 - **Dungeon Artifacts (6):** Vampire Fang, Iron Buckler, Scout's Lantern, Dragonbane Seal, Golden Compass, Merchant Charm.
 - **Monsters:** Giant Rat (5), Cave Spider (6), Skeleton (8), Jailer (9, Key), Orc Raider (10), Mummy (10), Stone Golem (12, 2 dmg), Shadow Knight (12, 2 dmg), Vault Wyrm (16, Boss, 2 dmg).
-- **Scrolls:** Firebolt (+2), Frost Lance (+3), Lucky Charm (reroll on non-win; only consumed if used), Mend (+2 HP), Blink (teleport to any revealed safe tile).
+- **Scrolls:** Firebolt (+2), Frost Lance (+3), Lucky Charm (reroll on non-win; only consumed if used), Mend (+2 HP), Banish (vanish any revealed non-boss monster, no loot).
 
 ## Balance Simulator
 Run `npm run sim` to execute 900 deterministic simulated runs (300 seeds × Cautious / Balanced / Rush bots) and inspect win rates, rooms visited, scores, Book 1 discovery rate, and skill performance.

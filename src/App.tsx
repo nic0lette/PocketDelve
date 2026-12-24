@@ -8,7 +8,7 @@ import { RoomStrip } from './components/RoomStrip';
 import { TopBar } from './components/TopBar';
 import {
   acceptCombatResult,
-  cancelBlinkMode,
+  cancelBanishMode,
   chooseBookSkill,
   closeCombat,
   createInitialState,
@@ -16,6 +16,7 @@ import {
   dismissToast,
   drinkFountain,
   equipOrSwapLoot,
+  executeBanish,
   leaveLootOnFloor,
   loadPersistedStats,
   moveToSafeTile,
@@ -31,10 +32,11 @@ import {
   salvageFloorLoot,
   salvageLoot,
   setAutoUpgradeWeapons,
-  startBlinkMode,
+  startBanishMode,
   toggleBloodPact,
   toggleCombatScroll,
   useMendScroll,
+  warpThroughPortal,
 } from './game/engine';
 import {
   DIR_OFFSET,
@@ -173,11 +175,15 @@ export const App: React.FC = () => {
         state={state}
         onTapSafeTile={(k) => setState((prev) => (prev ? moveToSafeTile(prev, k) : prev))}
         onTapMonsterTile={(k) => setState((prev) => (prev ? openCombat(prev, k) : prev))}
-        onCancelBlink={() => setState((prev) => (prev ? cancelBlinkMode(prev) : prev))}
+        onBanishMonsterTile={(k) => setState((prev) => (prev ? executeBanish(prev, k) : prev))}
+        onCancelBanish={() => setState((prev) => (prev ? cancelBanishMode(prev) : prev))}
       />
 
-      {state.toasts.length > 0 && !state.blinkMode && (
-        <div className="toast-stack" aria-live="polite">
+      {state.toasts.length > 0 && (
+        <div
+          className={`toast-stack ${state.banishMode ? 'below-banner' : ''}`}
+          aria-live="polite"
+        >
           {state.toasts.map((t) => (
             <div key={t.id} className={`toast ${t.tone}`}>
               {t.text}
@@ -191,6 +197,7 @@ export const App: React.FC = () => {
         onDrinkFountain={() => setState((prev) => (prev ? drinkFountain(prev) : prev))}
         onOpenChest={() => setState((prev) => (prev ? openChestModal(prev) : prev))}
         onOpenBook={() => setState((prev) => (prev ? openBookModal(prev) : prev))}
+        onWarpPortal={(destKey) => setState((prev) => (prev ? warpThroughPortal(prev, destKey) : prev))}
         onTakeFloorLoot={(tileKey, idx) =>
           setState((prev) => (prev ? pickUpFloorLoot(prev, tileKey, idx) : prev))
         }
@@ -202,7 +209,7 @@ export const App: React.FC = () => {
       <LoadoutBar
         state={state}
         onUseMend={() => setState((prev) => (prev ? useMendScroll(prev) : prev))}
-        onToggleBlink={() => setState((prev) => (prev ? startBlinkMode(prev) : prev))}
+        onToggleBanish={() => setState((prev) => (prev ? startBanishMode(prev) : prev))}
       />
 
       <CombatSheet

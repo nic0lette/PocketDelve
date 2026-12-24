@@ -5,6 +5,7 @@ import {
   createInitialState,
   drinkFountain,
   equipOrSwapLoot,
+  executeBanish,
   leaveLootOnFloor,
   moveToSafeTile,
   openBookModal,
@@ -16,11 +17,13 @@ import {
   rollCombat,
   salvageFloorLoot,
   salvageLoot,
+  startBanishMode,
   toggleBloodPact,
   toggleCombatScroll,
   useMendScroll,
+  warpThroughPortal,
 } from './engine';
-import { getReachableMap } from './movement';
+import { getBanishableMonsterKeys, getProgressivePortalTargets, getReachableMap } from './movement';
 import { calculateCombatOdds, getWeaponsAtk } from './odds';
 import { mulberry32, type Rng } from './rng';
 import {
@@ -32,6 +35,7 @@ import {
   type MonsterKind,
   type SkillId,
   type TileKey,
+  type ZoneId,
 } from './types';
 
 export type BotProfile = 'cautious' | 'balanced' | 'rush';
@@ -175,6 +179,20 @@ function countVisited(state: GameState): number {
     if (t.visited) c += 1;
   }
   return c;
+}
+
+function canTakeForwardPortal(profile: BotProfile, currentAtk: number, destZone: ZoneId): boolean {
+  if (destZone === 'mountains') {
+    if (profile === 'rush') return true;
+    if (profile === 'balanced') return currentAtk >= 2;
+    return currentAtk >= 3;
+  }
+  if (destZone === 'lava') {
+    if (profile === 'rush') return currentAtk >= 2;
+    if (profile === 'balanced') return currentAtk >= 4;
+    return currentAtk >= 5;
+  }
+  return false;
 }
 
 function resolveOpenModal(state: GameState): GameState {
@@ -475,6 +493,76 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       }
     }
 
+    // 8b. Progressive one-sided portal leap (α -> β -> γ)
+    if (curTile.portal) {
+      const forwardDest = getProgressivePortalTargets(state.tiles, curTile.key).find(
+        (d) =>
+          !d.revealed &&
+          ZONE_RANK[d.zone] > ZONE_RANK[curTile.zone] &&
+          canTakeForwardPortal(profile, currentAtk, d.zone)
+      );
+      if (forwardDest) {
+        state = warpThroughPortal(state, forwardDest.key);
+        relaxBonus = 0;
+        continue;
+      }
+    } else {
+      const readyPortalKey = safeKeys.find((k) => {
+        if (k === state.heroKey || !state.tiles[k].portal) return false;
+        return getProgressivePortalTargets(state.tiles, k).some(
+          (d) =>
+            !d.revealed &&
+            ZONE_RANK[d.zone] > ZONE_RANK[state.tiles[k].zone] &&
+            canTakeForwardPortal(profile, currentAtk, d.zone)
+        );
+      });
+      if (readyPortalKey) {
+        state = moveToSafeTile(state, readyPortalKey);
+        relaxBonus = 0;
+        continue;
+      }
+    }
+
+    // 8c. Banish tough non-boss blockers (gives up loot to clear path / save HP)
+    if (state.scrolls.some((s) => s.kind === 'banish')) {
+      const banishable = getBanishableMonsterKeys(state.tiles)
+        .filter((k) => hasUnrevealedDoor(state, k) || monsterKeys.includes(k))
+        .map((k) => {
+          const t = state.tiles[k];
+          const m = t.monster!;
+          const odds = calculateCombatOdds({
+            monster: m,
+            weapons: state.weapons,
+            selectedScrolls: [],
+            skills: state.skills,
+            trinkets: state.trinkets,
+            bloodPact: false,
+          });
+          return {
+            key: k,
+            strength: m.strength,
+            zoneRank: ZONE_RANK[t.zone],
+            winPct: odds.winPct,
+            hasDoor: hasUnrevealedDoor(state, k),
+          };
+        })
+        .filter(
+          (c) =>
+            c.strength >= 12 ||
+            (c.winPct < 45 && c.zoneRank >= 1 && c.hasDoor)
+        )
+        .sort((a, b) => {
+          if (b.strength !== a.strength) return b.strength - a.strength;
+          if (a.hasDoor !== b.hasDoor) return a.hasDoor ? -1 : 1;
+          return a.winPct - b.winPct;
+        });
+      if (banishable.length > 0) {
+        state = executeBanish(startBanishMode(state), banishable[0].key);
+        relaxBonus = 0;
+        continue;
+      }
+    }
+
     const exploreKeys = safeKeys.filter((k) => k !== state.heroKey && !state.tiles[k].visited);
 
     // 9. Pure zone-color wayfinding (Green -> Gray -> Black)
@@ -621,6 +709,11 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     if (fightCandidates.length > 0 || monsterKeys.includes(state.bossKey)) {
       relaxBonus += 15;
       if (relaxBonus > 60) {
+        if (fightCandidates.length > 0 && state.scrolls.some((s) => s.kind === 'banish')) {
+          state = executeBanish(startBanishMode(state), fightCandidates[0].key);
+          relaxBonus = 0;
+          continue;
+        }
         const target = fightCandidates[0]?.key ?? state.bossKey;
         if (target === state.bossKey) bossFought = true;
         const res = executeCombat(state, target, true, combatRng);
