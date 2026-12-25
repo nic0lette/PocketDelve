@@ -7,6 +7,8 @@ import {
   SUPPORT_SKILL_IDS,
   UNVISITED_ROOM_BONUS,
   UNUSED_FOUNTAIN_BONUS,
+  createMonster,
+  describeLootCategory,
   makeScroll,
 } from '../content';
 import {
@@ -36,12 +38,15 @@ import {
   getWormholeTarget,
 } from '../movement';
 import { calculateCombatOdds, getThreatTier } from '../odds';
+import { mulberry32 } from '../rng';
 import {
   DIR_OFFSET,
   DIRECTIONS,
   OPPOSITE_DIR,
   hexDist,
   toTileKey,
+  type GameState,
+  type MonsterKind,
   type TileKey,
 } from '../types';
 
@@ -230,7 +235,7 @@ describe('2-pair wormholes and lone-terminus fog', () => {
 });
 
 describe('Cosmic Hazards brute-force & Hazard Shielding', () => {
-  it('pushes through a Cosmic Hazard on Loss (-1 Hull, no salvage)', () => {
+  it('pushes through a Cosmic Hazard on Loss (−1 Hull) and still recovers the drop', () => {
     let state = createInitialState(10001);
     const hazardKey = (Object.keys(state.tiles) as TileKey[]).find(
       (k) => state.tiles[k].monster?.isHazard && state.tiles[k].zone === 'outer'
@@ -256,14 +261,13 @@ describe('Cosmic Hazards brute-force & Hazard Shielding', () => {
     expect(state.heroKey).toBe(hazardKey);
     expect(state.tiles[hazardKey].monster?.alive).toBe(false);
 
-    // Closing must NOT grant loot from a pushed-through hazard
+    // Closing MUST grant the consumable drop from a pushed-through hazard
     const prevScrolls = state.scrolls.length;
     state = closeCombat(state);
-    expect(state.scrolls.length).toBe(prevScrolls);
-    expect(state.tiles[hazardKey].floorLoot.length).toBe(0);
+    expect(state.scrolls.length + state.tiles[hazardKey].floorLoot.length).toBe(prevScrolls + 1);
   });
 
-  it('blocks hazard damage completely with Hazard Shielding without consuming Deflector Shield', () => {
+  it('blocks hazard damage completely with Hazard Shielding without consuming Deflector Shield and recovers the drop', () => {
     let state = createInitialState(10001);
     const hazardKey = (Object.keys(state.tiles) as TileKey[]).find(
       (k) => state.tiles[k].monster?.isHazard && state.tiles[k].zone === 'outer'
@@ -281,6 +285,7 @@ describe('Cosmic Hazards brute-force & Hazard Shielding', () => {
     state.bucklerReady = true;
 
     const startHp = state.hp;
+    const prevScrolls = state.scrolls.length;
     state = openCombat(state, hazardKey);
     state = rollCombat(state, fixedRng(dieVal(1), dieVal(1)));
     expect(state.combat?.outcome).toBe('blocked');
@@ -288,6 +293,70 @@ describe('Cosmic Hazards brute-force & Hazard Shielding', () => {
     expect(state.hp).toBe(startHp);
     expect(state.bucklerReady).toBe(true);
     expect(state.heroKey).toBe(hazardKey);
+
+    state = closeCombat(state);
+    expect(state.scrolls.length + state.tiles[hazardKey].floorLoot.length).toBe(prevScrolls + 1);
+  });
+
+  it('spawns Gravity Shear in Galactic Core only (Str 12, 2 Hull, graviton/charm drop) and consumes Graviton Surge (+4)', () => {
+    const state = createInitialState(10001);
+    const allTiles = Object.values(state.tiles);
+    const coreHazards = allTiles.filter((t) => t.monster?.kind === 'gravity_shear');
+    expect(coreHazards.length).toBeGreaterThan(0);
+    for (const h of coreHazards) {
+      expect(h.zone).toBe('core');
+      expect(h.monster!.strength).toBe(12);
+      expect(h.monster!.damage).toBe(2);
+      expect(h.monster!.isHazard).toBe(true);
+      expect(h.monster!.loot.type).toBe('scroll');
+      if (h.monster!.loot.type === 'scroll') {
+        expect(['graviton', 'charm']).toContain(h.monster!.loot.scroll.kind);
+      }
+    }
+
+    // Losing to Gravity Shear deals 2 Hull, pushes through if surviving, and grants drop
+    const gsTile = coreHazards[0];
+    const adjKey = computeRevealedTiles(state.tiles, gsTile.key, 1).find(
+      (k) => k !== gsTile.key
+    )!;
+    let sim: GameState = { ...state, heroKey: adjKey, hp: 5, weapons: [], scrolls: [] };
+    sim.tiles[adjKey].revealed = true;
+    sim.tiles[adjKey].visited = true;
+    sim.tiles[adjKey].monster = undefined;
+    sim.tiles[gsTile.key].revealed = true;
+
+    sim = openCombat(sim, gsTile.key);
+    sim = rollCombat(sim, fixedRng(dieVal(1), dieVal(1)));
+    expect(sim.combat?.outcome).toBe('lose');
+    expect(sim.combat?.pushedThrough).toBe(true);
+    expect(sim.hp).toBe(3);
+    sim = closeCombat(sim);
+    expect(sim.scrolls.length).toBe(1);
+
+    // Selecting Graviton Surge (+4) applies +4 bonus and is consumed on roll
+    let sim2 = createInitialState(10002);
+    const targetKey = (Object.keys(sim2.tiles) as TileKey[]).find(
+      (k) => sim2.tiles[k].monster && !sim2.tiles[k].monster!.isBoss
+    )!;
+    const adj2 = computeRevealedTiles(sim2.tiles, targetKey, 1).find((k) => k !== targetKey)!;
+    sim2.tiles[adj2].revealed = true;
+    sim2.tiles[adj2].visited = true;
+    sim2.tiles[adj2].monster = undefined;
+    sim2.tiles[targetKey].revealed = true;
+    sim2 = {
+      ...sim2,
+      heroKey: adj2,
+      weapons: [],
+      scrolls: [makeScroll('graviton', 'grav_1')],
+    };
+    sim2 = openCombat(sim2, targetKey);
+    sim2 = {
+      ...sim2,
+      combat: { ...sim2.combat!, selectedScrollIds: ['grav_1'] },
+    };
+    sim2 = rollCombat(sim2, fixedRng(dieVal(2), dieVal(3)));
+    expect(sim2.combat?.appliedBonus).toBe(4);
+    expect(sim2.scrolls.find((s) => s.id === 'grav_1')).toBeUndefined();
   });
 });
 
@@ -439,6 +508,36 @@ describe('active run persistence', () => {
       } else {
         (globalThis as { window?: unknown }).window = prevWindow;
       }
+    }
+  });
+});
+
+describe('describeLootCategory non-spoiler labels', () => {
+  it('maps every MonsterKind to its drop category without leaking specific item names or tiers', () => {
+    const rng = mulberry32(42);
+    let nextNum = 1;
+    const nextId = () => `t_${nextNum++}`;
+
+    const expected: Record<MonsterKind, { kind: string; label: string }> = {
+      rat: { kind: 'module', label: 'Drops: Ship Power Module' },
+      skeleton: { kind: 'module', label: 'Drops: Ship Power Module' },
+      orc: { kind: 'module', label: 'Drops: Ship Power Module' },
+      golem: { kind: 'module', label: 'Drops: Ship Power Module' },
+      shadow_knight: { kind: 'module', label: 'Drops: Ship Power Module' },
+      jailer: { kind: 'key', label: 'Drops: Cipher Key' },
+      spider: { kind: 'consumable', label: 'Drops: Consumable' },
+      mummy: { kind: 'consumable', label: 'Drops: Consumable' },
+      gravity_shear: { kind: 'consumable', label: 'Drops: Consumable' },
+      boss: { kind: 'boss', label: 'Goal: Core Black Hole Escape' },
+    };
+
+    for (const [kind, exp] of Object.entries(expected) as Array<
+      [MonsterKind, { kind: string; label: string }]
+    >) {
+      const m = createMonster(rng, kind, nextId);
+      const info = describeLootCategory(m.loot, m.isBoss);
+      expect(info).toEqual(exp);
+      expect(info.label).not.toMatch(/\+[1234]|Pulse Turret|Phase Cannon|Plasma Coil|Nova Lance|Aegis Array|Overclock|Singularity|Graviton|Probability|Nanite|Jammer/);
     }
   });
 });

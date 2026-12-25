@@ -340,7 +340,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
               <strong>Jumpgate Network (46 stars):</strong> Your hyperdrive is broken beyond repair. Ride First Ones&apos; jumpgates across <em>Outer Rim</em> → <em>Mid Rim</em> → <em>Galactic Core</em> past the Void Gaps.
             </div>
             <div className="rules-item">
-              <strong>Xnyx Patrols vs. Cosmic Hazards:</strong> Solid threat rings are Xnyx ships (block passage until beaten). <em>Dashed</em> rings are Cosmic Hazards (Ion Storms, Radiation Belts) — losing deals 1 Hull, <em>but you still push through</em> with no salvage.
+              <strong>Xnyx Patrols vs. Cosmic Hazards:</strong> Solid threat rings are Xnyx ships (block passage until beaten; drop <em>Ship Power Modules</em>, or <em>Cipher Keys</em> from Wardens). <em>Dashed</em> rings are Cosmic Hazards (Ion Storms, Radiation Belts, Gravity Shear; drop <em>Consumables</em>) — losing deals Hull damage (1, or 2 in the Core), <em>but you still push through and recover the drop</em>.
             </div>
             <div className="rules-item">
               <strong>First Ones&apos; Monoliths:</strong> Outer Rim revives 1 of 3 <em>Combat</em> subsystems; Mid Rim revives 1 of 3 <em>Support</em> subsystems.

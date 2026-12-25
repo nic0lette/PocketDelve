@@ -52,16 +52,24 @@ export const ScrollIcon: React.FC<{ kind: ScrollKind; size?: number }> = ({
       ? '#fb923c'
       : kind === 'frost'
         ? '#38bdf8'
-        : kind === 'charm'
-          ? '#facc15'
-          : kind === 'banish'
-            ? '#c084fc'
-            : '#4ade80';
+        : kind === 'graviton'
+          ? '#f472b6'
+          : kind === 'charm'
+            ? '#facc15'
+            : kind === 'banish'
+              ? '#c084fc'
+              : '#4ade80';
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
       <rect x="4" y="5" width="16" height="14" rx="4" fill={`${color}22`} stroke={color} strokeWidth="2" />
       {kind === 'firebolt' && <path d="M13 6.5l-4 6h3.2L11 17.5l5-6.5h-3.2L13 6.5z" fill={color} />}
       {kind === 'frost' && <path d="M12 6.5v11M6.5 12h11M8.2 8.2l7.6 7.6M15.8 8.2l-7.6 7.6" stroke={color} strokeWidth="1.8" strokeLinecap="round" />}
+      {kind === 'graviton' && (
+        <>
+          <circle cx="12" cy="12" r="4.2" fill="none" stroke={color} strokeWidth="1.6" strokeDasharray="3 2" />
+          <path d="M12 7.2l1.1 3.7 3.7 1.1-3.7 1.1-1.1 3.7-1.1-3.7-3.7-1.1 3.7-1.1z" fill={color} />
+        </>
+      )}
       {kind === 'charm' && <path d="M8.5 12a3.5 3.5 0 116.2 2.2M14.7 14.2V11m0 3.2h-3" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" />}
       {kind === 'mend' && <path d="M12 8v8M8 12h8" stroke={color} strokeWidth="2.5" strokeLinecap="round" />}
       {kind === 'banish' && (
@@ -70,6 +78,16 @@ export const ScrollIcon: React.FC<{ kind: ScrollKind; size?: number }> = ({
     </svg>
   );
 };
+
+export const ConsumableIcon: React.FC<{ size?: number; color?: string }> = ({
+  size = 13,
+  color = '#d8b4fe',
+}) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="4" y="5" width="16" height="14" rx="4" fill={`${color}22`} stroke={color} strokeWidth="2" />
+    <polygon points="12,8.5 15.5,12 12,15.5 8.5,12" fill={color} opacity="0.9" />
+  </svg>
+);
 
 export const AdventurerIcon: React.FC<{ size?: number }> = ({ size = 28 }) => (
   <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
@@ -227,6 +245,14 @@ export const MonsterIcon: React.FC<{ kind: MonsterKind; size?: number }> = ({
         <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
           <polygon points="24,5 43,26 32,40 24,33 16,40 5,26" fill="#111827" stroke="#f87171" strokeWidth="2.4" />
           <polygon points="24,14 31,26 24,23 17,26" fill="#fb7185" />
+        </svg>
+      );
+    case 'gravity_shear': // Gravity Shear (Core Hazard)
+      return (
+        <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
+          <circle cx="24" cy="24" r="16.5" fill="#1d0b1a" stroke="#f472b6" strokeWidth="2.2" strokeDasharray="6 3" />
+          <path d="M24 10c7 1 11 6 10 12M38 24c-1 7-6 11-12 10M24 38c-7-1-11-6-10-12M10 24c1-7 6-11 12-10" fill="none" stroke="#f472b6" strokeWidth="2.2" strokeLinecap="round" opacity="0.9" />
+          <circle cx="24" cy="24" r="6" fill="#050810" stroke="#fbcfe8" strokeWidth="1.4" />
         </svg>
       );
     case 'boss': // Schwarzschild Harvester

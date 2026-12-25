@@ -82,7 +82,7 @@ export const SKILL_DEFS: Record<SkillId, SkillDef> = {
     id: 'hazard_shielding',
     name: 'Hazard Shielding',
     shortDesc: '0 Hull dmg vs Hazards',
-    desc: 'Defeats against Cosmic Hazards (Ion Storm, Radiation Belt) deal 0 Hull damage.',
+    desc: 'Defeats against Cosmic Hazards (Ion Storm, Radiation Belt, Gravity Shear) deal 0 Hull damage.',
     color: '#38bdf8',
   },
 };
@@ -125,6 +125,16 @@ export const SCROLL_DEFS: Record<ScrollKind, ScrollDef> = {
     usableInCombat: true,
     usableOutOfCombat: false,
     color: '#38bdf8',
+  },
+  graviton: {
+    kind: 'graviton',
+    name: 'Graviton Surge',
+    shortLabel: '+4',
+    bonus: 4,
+    desc: 'Adds +4 Ship Power to this roll.',
+    usableInCombat: true,
+    usableOutOfCombat: false,
+    color: '#f472b6',
   },
   charm: {
     kind: 'charm',
@@ -229,6 +239,7 @@ export const MONSTER_TEMPLATES: Record<
   mummy: { name: 'Radiation Belt', strength: 10, damage: 1, isBoss: false, isHazard: true },
   golem: { name: 'Xnyx Cruiser', strength: 12, damage: 2, isBoss: false, isHazard: false },
   shadow_knight: { name: 'Xnyx Destroyer', strength: 12, damage: 2, isBoss: false, isHazard: false },
+  gravity_shear: { name: 'Gravity Shear', strength: 12, damage: 2, isBoss: false, isHazard: true },
   boss: {
     name: 'Schwarzschild Harvester',
     strength: 16,
@@ -287,6 +298,12 @@ export function createMonster(
           treasure: 50,
         };
         break;
+      case 'gravity_shear':
+        loot = {
+          type: 'scroll',
+          scroll: makeScroll(pick(rng, ['graviton', 'charm'] as const), nextId()),
+        };
+        break;
       case 'boss':
         loot = { type: 'treasure', amount: 500 };
         break;
@@ -338,6 +355,25 @@ export function describeLoot(loot: LootDrop): string {
       return loot.treasure ? `Cipher Key + ${loot.treasure}◆` : 'Cipher Key';
     case 'treasure':
       return `${loot.amount}◆ Salvage`;
+  }
+}
+
+export type LootCategoryKind = 'module' | 'key' | 'consumable' | 'boss' | 'salvage';
+
+export function describeLootCategory(
+  loot: LootDrop,
+  isBoss = false
+): { label: string; kind: LootCategoryKind } {
+  if (isBoss) return { label: 'Goal: Core Black Hole Escape', kind: 'boss' };
+  switch (loot.type) {
+    case 'weapon':
+      return { label: 'Drops: Ship Power Module', kind: 'module' };
+    case 'key':
+      return { label: 'Drops: Cipher Key', kind: 'key' };
+    case 'scroll':
+      return { label: 'Drops: Consumable', kind: 'consumable' };
+    case 'treasure':
+      return { label: 'Drops: Salvage', kind: 'salvage' };
   }
 }
 

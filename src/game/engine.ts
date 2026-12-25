@@ -911,7 +911,7 @@ export function closeCombat(state: GameState): GameState {
 
   let next: GameState = { ...state, combat: null };
 
-  if (combat.phase === 'resolved' && combat.outcome === 'win') {
+  if (combat.phase === 'resolved' && (combat.outcome === 'win' || combat.pushedThrough)) {
     const monster = tiles[combat.monsterKey]?.monster;
     if (state.phase === 'victory') {
       return next;
@@ -1052,9 +1052,9 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
     bloodPact: combat.bloodPact,
   });
 
-  // Consume ONLY damage scrolls (+2/+3) right now. Lucky Charm is only consumed if player rerolls!
+  // Consume ONLY bonus scrolls (+2/+3/+4) right now. Probability Core is only consumed if player rerolls!
   const spentDamageIds = new Set(
-    selectedScrolls.filter((s) => s.kind === 'firebolt' || s.kind === 'frost').map((s) => s.id)
+    selectedScrolls.filter((s) => Boolean(SCROLL_DEFS[s.kind].bonus)).map((s) => s.id)
   );
   const remainingScrolls = state.scrolls.filter((s) => !spentDamageIds.has(s.id));
   const remainingSelectedIds = combat.selectedScrollIds.filter((id) => !spentDamageIds.has(id));
@@ -1247,7 +1247,7 @@ export function resolveCombatOutcome(state: GameState): GameState {
     };
   }
 
-  // Cosmic Hazards are BRUTE-FORCEABLE on Loss: push into the system with no salvage!
+  // Cosmic Hazards are BRUTE-FORCEABLE on Loss: take Hull damage (or 0 if shielded), push through, and keep the drop.
   if (monster.isHazard) {
     const hasHazardShield = state.skills.includes('hazard_shielding');
     if (hasHazardShield || state.bucklerReady) {
@@ -1273,8 +1273,8 @@ export function resolveCombatOutcome(state: GameState): GameState {
           damageTaken: 0,
           healedAmount: 0,
           note: hasHazardShield
-            ? 'Hazard Shielding — pushed through! (0 Hull, no salvage)'
-            : 'Deflector Shield — pushed through! (0 Hull, no salvage)',
+            ? 'Hazard Shielding — pushed through! (0 Hull)'
+            : 'Deflector Shield — pushed through! (0 Hull)',
         },
       };
     }
@@ -1332,7 +1332,7 @@ export function resolveCombatOutcome(state: GameState): GameState {
         pushedThrough: true,
         damageTaken: dmg,
         healedAmount: 0,
-        note: `Pushed through! (−${dmg} Hull, no salvage)`,
+        note: `Pushed through! (−${dmg} Hull)`,
       },
     };
   }

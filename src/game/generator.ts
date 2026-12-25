@@ -808,9 +808,9 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   const cFill = cRem.slice(5);
   const cKinds: MonsterKind[] = shuffle(rng, [
     'orc',
-    'mummy',
+    'gravity_shear',
     'orc',
-    'mummy',
+    'gravity_shear',
     'golem',
     'shadow_knight',
   ]);
@@ -821,7 +821,7 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
       used.add(k);
       continue;
     }
-    const kind = cKinds.shift() ?? pick(rng, ['orc', 'mummy'] as const);
+    const kind = cKinds.shift() ?? pick(rng, ['orc', 'gravity_shear'] as const);
     assignThreat(k, kind);
   }
 

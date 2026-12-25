@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { SCROLL_DEFS, describeLoot } from '../game/content';
+import { SCROLL_DEFS, describeLoot, describeLootCategory } from '../game/content';
 import { willAutoTakeLoot } from '../game/engine';
 import { calculateCombatOdds, getThreatTier } from '../game/odds';
 import type { GameState } from '../game/types';
-import { DieFace, MonsterIcon } from './Icons';
+import { ConsumableIcon, DieFace, KeyIcon, MonsterIcon, SwordIcon } from './Icons';
 
 interface CombatSheetProps {
   state: GameState;
@@ -98,6 +98,7 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
     : monster.isHazard
       ? 'Cosmic Hazard'
       : 'Xnyx Patrol';
+  const dropInfo = describeLootCategory(monster.loot, monster.isBoss);
 
   return (
     <div
@@ -116,6 +117,16 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
                 {typeBadge} · Strength {monster.strength}
                 {monster.damage > 1 ? ` · ${monster.damage} Hull DMG` : ''}
               </div>
+              {combat.phase !== 'resolved' && (
+                <div className={`drop-type-pill ${dropInfo.kind}`}>
+                  {dropInfo.kind === 'module' && <SwordIcon size={13} color="#7dd3fc" />}
+                  {dropInfo.kind === 'key' && <KeyIcon size={13} />}
+                  {dropInfo.kind === 'consumable' && <ConsumableIcon size={13} />}
+                  {dropInfo.kind === 'boss' && <span aria-hidden="true">✦</span>}
+                  {dropInfo.kind === 'salvage' && <span aria-hidden="true">◆</span>}
+                  <span>{dropInfo.label}</span>
+                </div>
+              )}
             </div>
           </div>
           {(combat.phase === 'preview' || combat.phase === 'resolved') && (
@@ -139,8 +150,8 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
             }}
           >
             {hasHazardShield
-              ? 'Hazard Shielding online: on Loss, push through with 0 Hull damage (no salvage).'
-              : 'On Loss: take 1 Hull, but still push through into the system (no salvage).'}
+              ? 'Hazard Shielding online: on Loss, push through with 0 Hull damage and recover the drop.'
+              : `On Loss: take ${monster.damage} Hull, but still push through and recover the drop.`}
           </div>
         )}
 
@@ -261,10 +272,9 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
         {!rollingAnim &&
           combat.phase === 'resolved' &&
           (() => {
-            const lootAction =
-              combat.outcome === 'win' && !monster.isBoss
-                ? willAutoTakeLoot(state, monster.loot)
-                : null;
+            const grantsLoot =
+              (combat.outcome === 'win' || Boolean(combat.pushedThrough)) && !monster.isBoss;
+            const lootAction = grantsLoot ? willAutoTakeLoot(state, monster.loot) : null;
             const healTag = combat.healedAmount ? ` (+${combat.healedAmount} Hull)` : '';
             const bannerText =
               combat.outcome === 'win'
@@ -274,7 +284,9 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
                     ? `Cleared!${healTag} · Dropped ${describeLoot(monster.loot)}`
                     : `Cleared!${healTag}`
                 : combat.pushedThrough
-                  ? combat.note ?? 'Pushed through! (No salvage)'
+                  ? lootAction === 'drop'
+                    ? `${combat.note ?? 'Pushed through!'} · Dropped ${describeLoot(monster.loot)}`
+                    : combat.note ?? 'Pushed through!'
                   : combat.outcome === 'blocked'
                     ? 'Blocked! (Deflector Shield)'
                     : combat.outcome === 'tie'
@@ -289,7 +301,9 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
                     : lootAction === 'take'
                       ? `Take ${describeLoot(monster.loot)}`
                       : 'Continue'
-                : 'Continue';
+                : combat.pushedThrough && lootAction === 'take'
+                  ? `Take ${describeLoot(monster.loot)}`
+                  : 'Continue';
 
             return (
               <>

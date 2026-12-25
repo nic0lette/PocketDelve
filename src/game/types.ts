@@ -34,7 +34,7 @@ export interface Weapon {
   tier: 1 | 2 | 3;
 }
 
-export type ScrollKind = 'firebolt' | 'frost' | 'charm' | 'mend' | 'banish';
+export type ScrollKind = 'firebolt' | 'frost' | 'graviton' | 'charm' | 'mend' | 'banish';
 
 export interface ScrollDef {
   kind: ScrollKind;
@@ -77,6 +77,7 @@ export type MonsterKind =
   | 'mummy'
   | 'golem'
   | 'shadow_knight'
+  | 'gravity_shear'
   | 'boss';
 
 export type LootDrop =

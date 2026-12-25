@@ -1,3 +1,4 @@
+import { SCROLL_DEFS } from './content';
 import {
   acceptCombatResult,
   chooseBookSkill,
@@ -33,6 +34,7 @@ import {
   toTileKey,
   type GameState,
   type MonsterKind,
+  type ScrollKind,
   type SkillId,
   type TileKey,
   type ZoneId,
@@ -88,9 +90,24 @@ const SKILL_PRIORITY: Record<SkillId, number> = {
 
 function classifyMonsterDeath(kind: MonsterKind): DeathCause {
   if (kind === 'boss') return 'boss';
-  if (kind === 'golem' || kind === 'shadow_knight') return 'elite';
+  if (kind === 'golem' || kind === 'shadow_knight' || kind === 'gravity_shear') return 'elite';
   if (kind === 'rat' || kind === 'spider') return 'early';
   return 'mid';
+}
+
+function scrollKeepScore(kind: ScrollKind): number {
+  switch (kind) {
+    case 'graviton':
+      return 4;
+    case 'frost':
+    case 'charm':
+      return 3;
+    case 'banish':
+      return 2.5;
+    case 'firebolt':
+    case 'mend':
+      return 2;
+  }
 }
 
 export interface SimRunResult {
@@ -228,6 +245,16 @@ function resolveOpenModal(state: GameState): GameState {
       return salvageLoot(state);
     }
     if (pending.loot.type === 'scroll') {
+      const incomingScore = scrollKeepScore(pending.loot.scroll.kind);
+      let worstIdx = 0;
+      for (let i = 1; i < state.scrolls.length; i++) {
+        if (scrollKeepScore(state.scrolls[i].kind) < scrollKeepScore(state.scrolls[worstIdx].kind)) {
+          worstIdx = i;
+        }
+      }
+      if (state.scrolls.length > 0 && scrollKeepScore(state.scrolls[worstIdx].kind) < incomingScore) {
+        return equipOrSwapLoot(state, worstIdx);
+      }
       return salvageLoot(state);
     }
     return leaveLootOnFloor(state);
@@ -248,8 +275,8 @@ function executeCombat(
 
   if (useAllBuffs || monster.strength >= 10) {
     const damageScrolls = next.scrolls
-      .filter((s) => s.kind === 'frost' || s.kind === 'firebolt')
-      .sort((a, b) => (a.kind === 'frost' ? -1 : b.kind === 'frost' ? 1 : 0));
+      .filter((s) => Boolean(SCROLL_DEFS[s.kind].bonus))
+      .sort((a, b) => (SCROLL_DEFS[b.kind].bonus ?? 0) - (SCROLL_DEFS[a.kind].bonus ?? 0));
     for (const sc of damageScrolls) {
       const selected = next.scrolls.filter((s) => next.combat!.selectedScrollIds.includes(s.id));
       const curOdds = calculateCombatOdds({
@@ -434,7 +461,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     if (monsterKeys.includes(state.bossKey)) {
       const boss = state.tiles[state.bossKey].monster!;
       const buffs = state.scrolls.filter(
-        (s) => s.kind === 'frost' || s.kind === 'firebolt' || s.kind === 'charm'
+        (s) => Boolean(SCROLL_DEFS[s.kind].bonus) || s.kind === 'charm'
       );
       const bossOdds = calculateCombatOdds({
         monster: boss,
