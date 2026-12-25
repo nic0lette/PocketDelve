@@ -165,6 +165,14 @@ describe('generateDungeon hex galaxy invariants', () => {
       const betaCore = betaKeys.find((k) => tiles[k].zone === 'core')!;
       expect(hexDist(tiles[alphaMid], tiles[betaMid])).toBeGreaterThanOrEqual(2);
       expect(hexDist(tiles[betaCore], tiles[bossKey])).toBeGreaterThanOrEqual(2);
+
+      // Separated boss node must maintain >= 85px Euclidean clearance from every other star
+      const bossTile = tiles[bossKey];
+      for (const k of keys) {
+        if (k === bossKey) continue;
+        const d = Math.hypot(tiles[k].px - bossTile.px, tiles[k].py - bossTile.py);
+        expect(d).toBeGreaterThanOrEqual(85);
+      }
     }
   });
 });

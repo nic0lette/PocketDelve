@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SCROLL_DEFS } from '../game/content';
-import { HEX_R } from '../game/generator';
+import { BLACK_HOLE_SIZE, HEX_R } from '../game/generator';
 import {
   getBanishableMonsterKeys,
   getMysteryDoorNeighborKeys,
@@ -139,6 +139,109 @@ function computeWormholeCurve(
   };
 }
 
+function computeAdaptiveBlackHoleTilt(
+  allTiles: Tile[],
+  bossTile: Tile,
+  tiles: Record<TileKey, Tile>,
+  bhSize: number
+): number {
+  const candidates: number[] = [];
+  for (let d = -26; d <= -12; d += 2) candidates.push(d);
+  for (let d = 12; d <= 26; d += 2) candidates.push(d);
+
+  const a = 0.48 * bhSize;
+  const b = 0.24 * bhSize;
+  const neighbors: Tile[] = [];
+  for (const dir of DIRECTIONS) {
+    if (!bossTile.doors[dir]) continue;
+    const nb = tiles[toTileKey(bossTile.x + DIR_OFFSET[dir].x, bossTile.y + DIR_OFFSET[dir].y)];
+    if (nb) neighbors.push(nb);
+  }
+  const bridgeDirs = neighbors.map((n) => {
+    const vx = n.px - bossTile.px;
+    const vy = n.py - bossTile.py;
+    const len = Math.hypot(vx, vy) || 1;
+    return { x: vx / len, y: vy / len };
+  });
+
+  // Derive outward vector uBoss from connected neighbors (or Core centroid) so saved runs work too
+  let refX = 0;
+  let refY = 0;
+  let refN = 0;
+  if (neighbors.length > 0) {
+    for (const n of neighbors) {
+      refX += n.px;
+      refY += n.py;
+      refN += 1;
+    }
+  } else {
+    for (const t of allTiles) {
+      if (t.zone === 'core' && t.key !== bossTile.key) {
+        refX += t.px;
+        refY += t.py;
+        refN += 1;
+      }
+    }
+  }
+  const uBossX = refN > 0 ? bossTile.px - refX / refN : 1;
+  const uBossY = refN > 0 ? bossTile.py - refY / refN : 0;
+  const preferPos = uBossX * uBossY < 0;
+
+  let bestDeg = -18;
+  let bestScore = -Infinity;
+
+  for (const deg of candidates) {
+    const rad = (deg * Math.PI) / 180;
+    const dx = Math.cos(rad);
+    const dy = Math.sin(rad);
+    const nx = -dy;
+    const ny = dx;
+
+    let minEll = Infinity;
+    let crowdPenalty = 0;
+    for (const t of allTiles) {
+      if (t.key === bossTile.key) continue;
+      const vx = t.px - bossTile.px;
+      const vy = t.py - bossTile.py;
+      const u = vx * dx + vy * dy;
+      const w = vx * nx + vy * ny;
+      const ell = Math.hypot(u / a, w / b);
+      if (ell < minEll) minEll = ell;
+      if (ell < 1.75) {
+        const p = 1.75 - ell;
+        crowdPenalty += p * p;
+      }
+    }
+
+    let alignSq = 0;
+    if (bridgeDirs.length > 0) {
+      for (const bd of bridgeDirs) {
+        const dot = bd.x * dx + bd.y * dy;
+        alignSq += dot * dot;
+      }
+      alignSq /= bridgeDirs.length;
+    }
+
+    const dev18 = Math.abs(Math.abs(deg) - 18);
+    const quadBias = (deg > 0) === preferPos ? 0.015 : -0.015;
+    const score =
+      Math.min(minEll, 2.2) * 1.15 -
+      crowdPenalty * 0.9 -
+      alignSq * 0.55 -
+      dev18 * 0.012 +
+      quadBias;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestDeg = deg;
+    }
+  }
+
+  return bestDeg;
+}
+
+const BH_HORIZON_TICKS = [0, 1, 2, 3, 4, 5, 6, 7];
+
 function bandColor(zone: ZoneId): string {
   return zone === 'outer' ? '#38bdf8' : zone === 'mid' ? '#fbbf24' : '#fb7185';
 }
@@ -171,6 +274,54 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
   );
 
   const heroTile = state.tiles[state.heroKey];
+  const bossTile = state.tiles[state.bossKey];
+
+  const bhTilt = useMemo(
+    () =>
+      bossTile
+        ? computeAdaptiveBlackHoleTilt(allTiles, bossTile, state.tiles, BLACK_HOLE_SIZE)
+        : -18,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state.seed, state.bossKey]
+  );
+
+  const bossRevealed = Boolean(bossTile?.revealed);
+  const bossIsMystery = !bossRevealed && Boolean(bossTile && mysteryKeys.has(bossTile.key));
+  const bossDistant = Boolean(bossTile && !bossRevealed && !bossIsMystery);
+  const spillReach = BLACK_HOLE_SIZE * 1.85;
+  const getSpillFactor = (x: number, y: number): number => {
+    if (!bossTile) return 0;
+    const dist = Math.hypot(x - bossTile.px, y - bossTile.py);
+    if (dist >= spillReach) return 0;
+    return Math.pow(1 - dist / spillReach, 1.65);
+  };
+
+  const renderNeighborSpill = (t: Tile) => {
+    if (!bossTile || t.key === bossTile.key) return null;
+    const st = getSpillFactor(t.px, t.py);
+    if (st <= 0.02) return null;
+    const dx = bossTile.px - t.px;
+    const dy = bossTile.py - t.py;
+    const d = Math.hypot(dx, dy) || 1;
+    return (
+      <g pointerEvents="none">
+        <circle
+          r={(18 + 18 * st).toFixed(1)}
+          fill="url(#bhRimHighlightGold)"
+          opacity={(0.55 * st).toFixed(3)}
+        />
+        <circle
+          cx={((dx / d) * 3.5).toFixed(1)}
+          cy={((dy / d) * 3.5).toFixed(1)}
+          r="12.5"
+          fill="none"
+          stroke="#ffedd5"
+          strokeWidth="1.25"
+          opacity={(0.38 * st).toFixed(3)}
+        />
+      </g>
+    );
+  };
 
   // Deterministic nebulae, bounds & unreachable off-network starfield (memoized per seed)
   const backdrop = useMemo(() => {
@@ -435,6 +586,13 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
       if (t.py < minY) minY = t.py;
       if (t.py > maxY) maxY = t.py;
     }
+    if (bossTile && (bossRevealed || bossIsMystery)) {
+      const bhHalf = BLACK_HOLE_SIZE * 0.48;
+      if (bossTile.px - bhHalf < minX) minX = bossTile.px - bhHalf;
+      if (bossTile.px + bhHalf > maxX) maxX = bossTile.px + bhHalf;
+      if (bossTile.py - bhHalf < minY) minY = bossTile.py - bhHalf;
+      if (bossTile.py + bhHalf > maxY) maxY = bossTile.py + bhHalf;
+    }
     const pad = 76;
     const bw = maxX - minX + pad * 2;
     const bh = maxY - minY + pad * 2;
@@ -539,6 +697,32 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             <stop offset="60%" stopColor="#3b0764" stopOpacity="0.12" />
             <stop offset="100%" stopColor="#050810" stopOpacity="0" />
           </radialGradient>
+          <radialGradient id="bhAuraGold" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#000000" stopOpacity="0.95" />
+            <stop offset="22%" stopColor="#fb923c" stopOpacity="0.36" />
+            <stop offset="46%" stopColor="#b45309" stopOpacity="0.18" />
+            <stop offset="75%" stopColor="#451a03" stopOpacity="0.06" />
+            <stop offset="100%" stopColor="#050810" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="bhSpillGold" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#fed7aa" stopOpacity="0.24" />
+            <stop offset="20%" stopColor="#fb923c" stopOpacity="0.26" />
+            <stop offset="46%" stopColor="#ea580c" stopOpacity="0.15" />
+            <stop offset="74%" stopColor="#9a3412" stopOpacity="0.055" />
+            <stop offset="100%" stopColor="#050810" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="bhDistantGlowGold" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#fb923c" stopOpacity="0.26" />
+            <stop offset="28%" stopColor="#fb923c" stopOpacity="0.22" />
+            <stop offset="55%" stopColor="#ea580c" stopOpacity="0.13" />
+            <stop offset="80%" stopColor="#9a3412" stopOpacity="0.045" />
+            <stop offset="100%" stopColor="#050810" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="bhRimHighlightGold" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#ffedd5" stopOpacity="0.55" />
+            <stop offset="45%" stopColor="#fb923c" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#fb923c" stopOpacity="0" />
+          </radialGradient>
           {wormholePairs.map((pair) => (
             <React.Fragment key={`grads_${pair.pairId}`}>
               <linearGradient
@@ -587,19 +771,123 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             ))}
           </g>
 
+          {/* Black Hole & Progressive Accretion Spill Layer */}
+          {bossTile && (
+            <g
+              pointerEvents="none"
+              transform={`translate(${bossTile.px.toFixed(1)}, ${bossTile.py.toFixed(1)})`}
+            >
+              {bossDistant ? (
+                <>
+                  {/* Before boss is even a '?' neighbor: diffuse flat-topped glow only */}
+                  <circle
+                    r={(BLACK_HOLE_SIZE * 2.5).toFixed(1)}
+                    fill="url(#bhDistantGlowGold)"
+                    opacity="0.95"
+                  />
+                  <ellipse
+                    cx="0"
+                    cy="0"
+                    rx={(BLACK_HOLE_SIZE * 2.5 * 0.95).toFixed(1)}
+                    ry={(BLACK_HOLE_SIZE * 2.5 * 0.44).toFixed(1)}
+                    fill="url(#bhDistantGlowGold)"
+                    opacity="0.5"
+                    transform={`rotate(${bhTilt.toFixed(1)})`}
+                    className="bh-glow-pulse"
+                  />
+                </>
+              ) : (
+                (() => {
+                  const opacityScale = bossIsMystery ? 0.84 : 1;
+                  const spillR = BLACK_HOLE_SIZE * 2;
+                  const rotTransform =
+                    bhTilt > 0
+                      ? `rotate(${(bhTilt - 15).toFixed(1)}) scale(-1, 1)`
+                      : `rotate(${(bhTilt + 15).toFixed(1)})`;
+                  const tickR = BLACK_HOLE_SIZE * 0.265;
+                  return (
+                    <>
+                      {/* Wide ambient spill glow across neighboring systems */}
+                      <circle r={spillR.toFixed(1)} fill="url(#bhSpillGold)" opacity="0.85" />
+                      <ellipse
+                        cx="0"
+                        cy="0"
+                        rx={(spillR * 0.92).toFixed(1)}
+                        ry={(spillR * 0.34).toFixed(1)}
+                        fill="url(#bhSpillGold)"
+                        opacity="0.55"
+                        transform={`rotate(${bhTilt.toFixed(1)})`}
+                        className="bh-glow-pulse"
+                      />
+                      {/* Inner radial lensing aura */}
+                      <circle
+                        r={(BLACK_HOLE_SIZE * 0.56).toFixed(1)}
+                        fill="url(#bhAuraGold)"
+                        className="bh-glow-pulse"
+                        opacity={opacityScale}
+                      />
+                      {/* Painted Gold accretion disk (mirrored horizontally on positive tilt) */}
+                      <g transform={rotTransform}>
+                        <image
+                          href="./black-hole.webp"
+                          x={(-BLACK_HOLE_SIZE / 2).toFixed(1)}
+                          y={(-BLACK_HOLE_SIZE / 2).toFixed(1)}
+                          width={BLACK_HOLE_SIZE}
+                          height={BLACK_HOLE_SIZE}
+                          preserveAspectRatio="xMidYMid meet"
+                          opacity={opacityScale}
+                          className="bh-breath"
+                        />
+                      </g>
+                      {/* Subtle spinning Schwarzschild horizon coordinate ticks */}
+                      <g className="horizon-ring-spin" opacity={(0.28 * opacityScale).toFixed(2)}>
+                        {BH_HORIZON_TICKS.map((i) => {
+                          const ang = (i * Math.PI) / 4;
+                          return (
+                            <line
+                              key={i}
+                              x1={(Math.cos(ang) * (tickR - 2)).toFixed(1)}
+                              y1={(Math.sin(ang) * (tickR - 2)).toFixed(1)}
+                              x2={(Math.cos(ang) * (tickR + 4.5)).toFixed(1)}
+                              y2={(Math.sin(ang) * (tickR + 4.5)).toFixed(1)}
+                              stroke="#fed7aa"
+                              strokeWidth="1"
+                            />
+                          );
+                        })}
+                      </g>
+                    </>
+                  );
+                })()
+              )}
+            </g>
+          )}
+
           {/* Hex Guide around revealed & mystery stars */}
           <g pointerEvents="none">
             {allTiles.map((t) => {
+              if (t.key === state.bossKey) return null;
               if (!t.revealed && !mysteryKeys.has(t.key)) return null;
+              const st = getSpillFactor(t.bx, t.by);
               return (
-                <polygon
-                  key={`hex_${t.key}`}
-                  points={hexPoints(t.bx, t.by, HEX_R - 1.5)}
-                  fill="none"
-                  stroke={bandColor(t.zone)}
-                  strokeWidth={t.revealed ? 0.9 : 0.65}
-                  opacity={t.revealed ? 0.2 : 0.1}
-                />
+                <React.Fragment key={`hex_${t.key}`}>
+                  <polygon
+                    points={hexPoints(t.bx, t.by, HEX_R - 1.5)}
+                    fill="none"
+                    stroke={bandColor(t.zone)}
+                    strokeWidth={t.revealed ? 0.9 : 0.65}
+                    opacity={t.revealed ? 0.2 : 0.1}
+                  />
+                  {st > 0.02 && (
+                    <polygon
+                      points={hexPoints(t.bx, t.by, HEX_R - 1.5)}
+                      fill="none"
+                      stroke="#fb923c"
+                      strokeWidth={t.revealed ? 1.15 : 0.9}
+                      opacity={(0.26 * st).toFixed(3)}
+                    />
+                  )}
+                </React.Fragment>
               );
             })}
           </g>
@@ -608,13 +896,63 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
           <g pointerEvents="none">
             {visibleEdges.map((e) => {
               const col = bandColor(e.a.zone);
+              const isBossBridge = e.a.key === state.bossKey || e.b.key === state.bossKey;
               const dx = e.b.px - e.a.px;
               const dy = e.b.py - e.a.py;
               const len = Math.hypot(dx, dy) || 1;
               const ux = dx / len;
               const uy = dy / len;
-              const nx = -uy * 2.8;
-              const ny = ux * 2.8;
+              const nx = -uy * (isBossBridge ? 3.0 : 2.8);
+              const ny = ux * (isBossBridge ? 3.0 : 2.8);
+
+              if (isBossBridge) {
+                const bossIsA = e.a.key === state.bossKey;
+                const dA = bossIsA ? 22 : 15.5;
+                const dB = bossIsA ? 15.5 : 22;
+                return (
+                  <g key={e.key}>
+                    <line
+                      x1={e.a.px}
+                      y1={e.a.py}
+                      x2={e.b.px}
+                      y2={e.b.py}
+                      stroke="#fb923c"
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      opacity={e.uncharted ? 0.14 : 0.22}
+                    />
+                    <line
+                      x1={e.a.px}
+                      y1={e.a.py}
+                      x2={e.b.px}
+                      y2={e.b.py}
+                      stroke={e.uncharted ? '#fda4af' : '#ffedd5'}
+                      strokeWidth={e.uncharted ? 1.5 : 2.1}
+                      strokeDasharray={e.uncharted ? '4 4' : undefined}
+                      opacity={e.uncharted ? 0.72 : 0.94}
+                    />
+                    <line
+                      x1={e.a.px + ux * dA - nx}
+                      y1={e.a.py + uy * dA - ny}
+                      x2={e.a.px + ux * dA + nx}
+                      y2={e.a.py + uy * dA + ny}
+                      stroke="#fef3c7"
+                      strokeWidth="1.6"
+                      opacity="0.9"
+                    />
+                    <line
+                      x1={e.b.px - ux * dB - nx}
+                      y1={e.b.py - uy * dB - ny}
+                      x2={e.b.px - ux * dB + nx}
+                      y2={e.b.py - uy * dB + ny}
+                      stroke="#fef3c7"
+                      strokeWidth="1.6"
+                      opacity="0.9"
+                    />
+                  </g>
+                );
+              }
+
               return (
                 <g key={e.key}>
                   {e.bridge && (
@@ -755,22 +1093,28 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             {Array.from(mysteryKeys).map((mk) => {
               const t = state.tiles[mk];
               if (!t) return null;
+              const isBossMys = mk === state.bossKey;
               return (
                 <g key={`mys_${mk}`} transform={`translate(${t.px.toFixed(1)}, ${t.py.toFixed(1)})`}>
+                  {isBossMys ? (
+                    <circle r="17" fill="#06080f" opacity="0.8" />
+                  ) : (
+                    renderNeighborSpill(t)
+                  )}
                   <circle
-                    r="10.5"
+                    r={isBossMys ? '13.5' : '10.5'}
                     fill="#0b101c"
-                    stroke="#64748b"
-                    strokeWidth="1.4"
-                    strokeDasharray="3 2.5"
+                    stroke={isBossMys ? '#fda4af' : '#64748b'}
+                    strokeWidth={isBossMys ? '1.8' : '1.4'}
+                    strokeDasharray="3.5 2.5"
                   />
                   <text
                     x="0"
                     y="4.5"
                     textAnchor="middle"
-                    fill="#94a3b8"
-                    fontSize="12"
-                    fontWeight="700"
+                    fill={isBossMys ? '#ffe4e6' : '#94a3b8'}
+                    fontSize={isBossMys ? '13' : '12'}
+                    fontWeight="800"
                   >
                     ?
                   </text>
@@ -807,6 +1151,9 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                 {/* Generous invisible touch hit area */}
                 <circle r="22" fill="transparent" />
 
+                {/* Spill halo & facing-side rim-light from black hole */}
+                {renderNeighborSpill(t)}
+
                 {/* Subspace Jammer highlight */}
                 {isBanishable && (
                   <circle
@@ -838,30 +1185,54 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                 {/* Node art by role */}
                 {hasThreat && t.monster?.isBoss ? (
                   <>
-                    <circle r="19" fill={threat?.color ?? '#f43f5e'} opacity="0.18" />
-                    <ellipse
-                      cx="0"
-                      cy="0"
-                      rx="20"
-                      ry="7.5"
-                      fill="none"
-                      stroke="#fb923c"
-                      strokeWidth="1.9"
-                      opacity="0.88"
-                      transform="rotate(-18)"
+                    <circle r="21" fill={threat?.color ?? '#f43f5e'} opacity="0.16" />
+                    <polygon
+                      points="-17,-6 -13,-13 -10,-6"
+                      fill="#1f0b12"
+                      stroke="#fda4af"
+                      strokeWidth="1"
+                      opacity="0.9"
+                    />
+                    <polygon
+                      points="17,-6 13,-13 10,-6"
+                      fill="#1f0b12"
+                      stroke="#fda4af"
+                      strokeWidth="1"
+                      opacity="0.9"
+                    />
+                    <polygon
+                      points="-17,6 -13,13 -10,6"
+                      fill="#1f0b12"
+                      stroke="#fda4af"
+                      strokeWidth="1"
+                      opacity="0.9"
+                    />
+                    <polygon
+                      points="17,6 13,13 10,6"
+                      fill="#1f0b12"
+                      stroke="#fda4af"
+                      strokeWidth="1"
+                      opacity="0.9"
                     />
                     <circle
-                      r="13.5"
-                      fill="#000000"
+                      r="14"
+                      fill="#020204"
                       stroke={threat?.color ?? '#f43f5e'}
-                      strokeWidth="2.4"
+                      strokeWidth="2.5"
+                    />
+                    <circle
+                      r="16.5"
+                      fill="none"
+                      stroke="#fecdd3"
+                      strokeWidth="0.9"
+                      opacity="0.55"
                     />
                     <text
                       x="0"
                       y="4.5"
                       textAnchor="middle"
-                      fill="#fecdd3"
-                      fontSize="12"
+                      fill="#ffe4e6"
+                      fontSize="12.5"
                       fontWeight="800"
                     >
                       16

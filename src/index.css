@@ -1464,6 +1464,55 @@ button:disabled {
   }
 }
 
+.bh-breath {
+  animation: bhBreath 6.5s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes bhBreath {
+  0%, 100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.022);
+  }
+}
+
+.bh-glow-pulse {
+  animation: bhGlowPulse 5.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes bhGlowPulse {
+  0%, 100% {
+    opacity: 0.24;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(1.05);
+  }
+}
+
+.horizon-ring-spin {
+  animation: horizonSpin 46s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes horizonSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .map-controls {
   position: absolute;
   right: 12px;

@@ -21,6 +21,8 @@ import {
 } from './types';
 
 export const HEX_R = 34;
+export const BOSS_GAP_PX = 78;
+export const BLACK_HOLE_SIZE = 220;
 const GAP_PX = 62;
 const JITTER_AMP = 0.13 * HEX_R * 1.65;
 
@@ -542,15 +544,91 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   const midPassSet = new Set(midPassKeys);
   const corePassSet = new Set(corePassKeys);
 
-  // 6. Schwarzschild Harvester (deepest non-border Core star)
-  const bossCandidates = coreKeys
-    .filter((k) => !corePassSet.has(k))
-    .sort((a, b) => tiles[b].distance - tiles[a].distance);
+  // 6. Schwarzschild Harvester (outer-perimeter Core star, pushed outward by BOSS_GAP_PX)
+  const bossCandidates = coreKeys.filter((k) => !corePassSet.has(k));
   if (bossCandidates.length === 0) return null;
-  const maxBossDist = tiles[bossCandidates[0]].distance;
-  const bossKey = pick(rng, bossCandidates.filter((k) => tiles[k].distance >= maxBossDist - 1));
-  tiles[bossKey].kind = 'boss';
-  tiles[bossKey].monster = createMonster(rng, 'boss', nextId);
+
+  const avgShifted = (keys: TileKey[]) => {
+    let sx = 0;
+    let sy = 0;
+    for (const k of keys) {
+      sx += tiles[k].px;
+      sy += tiles[k].py;
+    }
+    return { x: sx / keys.length, y: sy / keys.length };
+  };
+  const cMidS = avgShifted(midKeys);
+  const cCoreS = avgShifted(coreKeys);
+  const uMidToCore = normVec(cMidS, cCoreS);
+  const maxBossDist = Math.max(1, ...bossCandidates.map((k) => tiles[k].distance));
+
+  const scoredBoss = bossCandidates
+    .map((k) => {
+      const t = tiles[k];
+      const relX = t.px - cCoreS.x;
+      const relY = t.py - cCoreS.y;
+      const radLen = Math.hypot(relX, relY);
+      const projOut = relX * uMidToCore.x + relY * uMidToCore.y;
+      const deg = DIRECTIONS.filter((d) => t.doors[d]).length;
+      const score =
+        projOut * 1.15 +
+        radLen * 0.55 +
+        (t.distance / maxBossDist) * 48 -
+        (deg >= 3 ? 28 : deg === 1 ? -14 : 0);
+      return { k, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const bossKey = scoredBoss[0].k;
+  const bossTile = tiles[bossKey];
+
+  const bossNeighbors: Tile[] = [];
+  for (const dir of DIRECTIONS) {
+    if (!bossTile.doors[dir]) continue;
+    const nk = toTileKey(bossTile.x + DIR_OFFSET[dir].x, bossTile.y + DIR_OFFSET[dir].y);
+    if (tiles[nk]) bossNeighbors.push(tiles[nk]);
+  }
+  const nbAvg = bossNeighbors.length
+    ? {
+        x: bossNeighbors.reduce((s, n) => s + n.px, 0) / bossNeighbors.length,
+        y: bossNeighbors.reduce((s, n) => s + n.py, 0) / bossNeighbors.length,
+      }
+    : cCoreS;
+  const vNb = normVec(nbAvg, { x: bossTile.px, y: bossTile.py });
+  const vCtr = normVec(cCoreS, { x: bossTile.px, y: bossTile.py });
+  const baseAngle = Math.atan2(vNb.y * 0.65 + vCtr.y * 0.35, vNb.x * 0.65 + vCtr.x * 0.35);
+
+  const angleOffsetsDeg = [0, 15, -15, 30, -30, 45, -45];
+  let bestU = { x: Math.cos(baseAngle), y: Math.sin(baseAngle) };
+  let bestMinClr = -1;
+  let bestEff = -Infinity;
+  for (const off of angleOffsetsDeg) {
+    const ang = baseAngle + (off * Math.PI) / 180;
+    const ux = Math.cos(ang);
+    const uy = Math.sin(ang);
+    const testX = bossTile.bx + ux * BOSS_GAP_PX;
+    const testY = bossTile.by + uy * BOSS_GAP_PX;
+    let minClr = Infinity;
+    for (const k of allKeys) {
+      if (k === bossKey) continue;
+      const d = Math.hypot(tiles[k].px - testX, tiles[k].py - testY);
+      if (d < minClr) minClr = d;
+    }
+    const eff = minClr - Math.abs(off) * 0.12;
+    if (eff > bestEff) {
+      bestEff = eff;
+      bestMinClr = minClr;
+      bestU = { x: ux, y: uy };
+    }
+  }
+  if (bestMinClr < 85) return null;
+
+  bossTile.bx += bestU.x * BOSS_GAP_PX;
+  bossTile.by += bestU.y * BOSS_GAP_PX;
+  bossTile.px = bossTile.bx;
+  bossTile.py = bossTile.by;
+  bossTile.kind = 'boss';
+  bossTile.monster = createMonster(rng, 'boss', nextId);
   used.add(bossKey);
 
   // 7. 2 Separate Wormhole Pairs (4 endpoints, no γ):
