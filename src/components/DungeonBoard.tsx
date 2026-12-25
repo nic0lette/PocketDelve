@@ -34,7 +34,7 @@ function lootBadgeText(loot: LootDrop): string {
     case 'scroll':
       return SCROLL_DEFS[loot.scroll.kind].shortLabel;
     case 'key':
-      return 'KEY';
+      return 'CHART';
     case 'treasure':
       return `${loot.amount}◆`;
   }

@@ -74,7 +74,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
                 <strong>+{score.treasure}</strong>
               </div>
               <div className="score-row">
-                <span>Xnyx Vaults ({state.stats.chestsOpened})</span>
+                <span>First One Ruins ({state.stats.chestsOpened})</span>
                 <strong>+{score.chestBonus}</strong>
               </div>
               <div className="score-row">
@@ -184,11 +184,11 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             <div className="sheet-title-group">
               <ChestIcon opened={false} size={42} />
               <div>
-                <h2 className="sheet-title">Xnyx Supply Vault</h2>
+                <h2 className="sheet-title">First One Ruins</h2>
                 <div className="sheet-subtitle">
                   {canOpen
-                    ? 'Choose 1 payload (spends 1 Cipher Key)'
-                    : 'Requires 1 Cipher Key — clear a Xnyx Warden'}
+                    ? 'Choose 1 discovery (spends 1 Encrypted Chart)'
+                    : 'Requires 1 Encrypted Chart — clear a Xnyx Pathkeeper'}
                 </div>
               </div>
             </div>
@@ -340,7 +340,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
               <strong>Jumpgate Network (46 stars):</strong> Your hyperdrive is broken beyond repair. Ride First Ones&apos; jumpgates across <em>Outer Rim</em> → <em>Mid Rim</em> → <em>Galactic Core</em> past the Void Gaps.
             </div>
             <div className="rules-item">
-              <strong>Xnyx Patrols vs. Cosmic Hazards:</strong> Solid threat rings are Xnyx ships (block passage until beaten; drop <em>Ship Power Modules</em>, or <em>Cipher Keys</em> from Wardens). <em>Dashed</em> rings are Cosmic Hazards (Ion Storms, Radiation Belts, Gravity Shear; drop <em>Consumables</em>) — losing deals Hull damage (1, or 2 in the Core), <em>but you still push through and recover the drop</em>.
+              <strong>Xnyx Patrols vs. Cosmic Hazards:</strong> Solid threat rings are Xnyx ships (block passage until beaten; drop <em>Ship Power Modules</em>, or <em>Encrypted Charts</em> from Pathkeepers to discover First One Ruins). <em>Dashed</em> rings are Cosmic Hazards (Ion Storms, Radiation Belts, Gravity Shear; drop <em>Consumables</em>) — losing deals Hull damage (1, or 2 in the Core), <em>but you still push through and recover the drop</em>.
             </div>
             <div className="rules-item">
               <strong>First Ones&apos; Monoliths:</strong> Outer Rim revives 1 of 3 <em>Combat</em> subsystems; Mid Rim revives 1 of 3 <em>Support</em> subsystems.

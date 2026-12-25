@@ -197,8 +197,8 @@ export const TRINKET_DEFS: Record<TrinketId, TrinketDef> = {
   golden_compass: {
     id: 'golden_compass',
     name: 'Subspace Beacon',
-    shortDesc: 'Reveal Harvester & Vaults +100◆',
-    desc: 'Immediately reveals the Core Harvester and every Xnyx Vault, plus 100 Salvage.',
+    shortDesc: 'Reveal Harvester & Ruins +100◆',
+    desc: 'Immediately reveals the Core Harvester and all First One Ruins, plus 100 Salvage.',
     color: '#eab308',
   },
   merchant_charm: {
@@ -234,7 +234,7 @@ export const MONSTER_TEMPLATES: Record<
   rat: { name: 'Xnyx Drone', strength: 5, damage: 1, isBoss: false, isHazard: false },
   spider: { name: 'Ion Storm', strength: 6, damage: 1, isBoss: false, isHazard: true },
   skeleton: { name: 'Xnyx Corvette', strength: 8, damage: 1, isBoss: false, isHazard: false },
-  jailer: { name: 'Xnyx Warden', strength: 9, damage: 1, isBoss: false, isHazard: false },
+  jailer: { name: 'Xnyx Pathkeeper', strength: 9, damage: 1, isBoss: false, isHazard: false },
   orc: { name: 'Xnyx Frigate', strength: 10, damage: 1, isBoss: false, isHazard: false },
   mummy: { name: 'Radiation Belt', strength: 10, damage: 1, isBoss: false, isHazard: true },
   golem: { name: 'Xnyx Cruiser', strength: 12, damage: 2, isBoss: false, isHazard: false },
@@ -352,7 +352,7 @@ export function describeLoot(loot: LootDrop): string {
         : `${def.name} (${def.shortLabel})`;
     }
     case 'key':
-      return loot.treasure ? `Cipher Key + ${loot.treasure}◆` : 'Cipher Key';
+      return loot.treasure ? `Encrypted Chart + ${loot.treasure}◆` : 'Encrypted Chart';
     case 'treasure':
       return `${loot.amount}◆ Salvage`;
   }
@@ -369,7 +369,7 @@ export function describeLootCategory(
     case 'weapon':
       return { label: 'Drops: Ship Power Module', kind: 'module' };
     case 'key':
-      return { label: 'Drops: Cipher Key', kind: 'key' };
+      return { label: 'Drops: Encrypted Chart', kind: 'key' };
     case 'scroll':
       return { label: 'Drops: Consumable', kind: 'consumable' };
     case 'treasure':

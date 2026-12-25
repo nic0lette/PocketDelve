@@ -642,7 +642,7 @@ function grantLootQueue(state: GameState, items: PendingLoot[]): GameState {
     if (loot.type === 'key') {
       const bonus = loot.treasure ?? 0;
       next = { ...next, keys: next.keys + 1, treasure: next.treasure + bonus };
-      next = addToast(next, bonus ? `Cipher Key + ${bonus}◆!` : 'Got a Cipher Key!', 'good');
+      next = addToast(next, bonus ? `Encrypted Chart + ${bonus}◆!` : 'Got an Encrypted Chart!', 'good');
       continue;
     }
 
@@ -795,7 +795,7 @@ export function openChestChoice(state: GameState, choice: 'trinket' | 'bundle'):
   const tile = state.tiles[tileKey];
   if (!tile?.chest || tile.chest.opened) return { ...state, modal: { type: 'none' } };
   if (state.keys <= 0) {
-    return addToast(state, 'Need a Cipher Key! Clear a Xnyx Warden first.', 'warn');
+    return addToast(state, 'Need an Encrypted Chart! Clear a Xnyx Pathkeeper first.', 'warn');
   }
 
   const chest = tile.chest;
@@ -840,7 +840,7 @@ export function openChestChoice(state: GameState, choice: 'trinket' | 'bundle'):
       tileKey,
       loot: { type: 'treasure', amount: chest.bundle.treasure },
       source: 'chest',
-      prompt: 'Chest Treasure',
+      prompt: 'Ruins Salvage',
     });
   }
   if (chest.bundle.weapon) {
@@ -848,7 +848,7 @@ export function openChestChoice(state: GameState, choice: 'trinket' | 'bundle'):
       tileKey,
       loot: { type: 'weapon', weapon: chest.bundle.weapon },
       source: 'chest',
-      prompt: 'From Locked Chest',
+      prompt: 'From First One Ruins',
     });
   }
   if (chest.bundle.scrolls) {
@@ -857,7 +857,7 @@ export function openChestChoice(state: GameState, choice: 'trinket' | 'bundle'):
         tileKey,
         loot: { type: 'scroll', scroll: s },
         source: 'chest',
-        prompt: 'From Locked Chest',
+        prompt: 'From First One Ruins',
       });
     }
   }

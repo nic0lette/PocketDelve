@@ -9,7 +9,7 @@ Working design notes for re-theming and evolving **Pocket Delve** into a sci-fi 
 - **The Crash-Warp:** A botched warp dumps your starter ship on the Outer Rim of an uncharted galaxy. Your own **hyperdrive is broken beyond repair** in this galaxy.
 - **The Goal (Core Black Hole):** The only way home is through the **Core Black Hole**. To reach it, you must cross **Outer Rim → Mid Rim → Galactic Core** and get past the Xnyx **Schwarzschild Harvester**—an imperial megastructure farming energy right on the Schwarzschild boundary.
   > *"We cannot hope to destroy one of these in our ship, but we can try to survive the trip past it into the black hole."*
-- **The Xnyx:** A xenophobic empire that patrols the galaxy with drones, corvettes, wardens, frigates, cruisers, and destroyers. Larger imperial ships can jump independently; your smaller damaged ship must rely on the **First Ones' Jumpgate Network**.
+- **The Xnyx:** A xenophobic empire that patrols the galaxy with drones, corvettes, pathkeepers, frigates, cruisers, and destroyers. Larger imperial ships can jump independently; your smaller damaged ship must rely on the **First Ones' Jumpgate Network**.
 - **Sympathizer Outposts (Show, Don't Tell):** Anyone who helps you faces swift Xnyx retaliation, yet a few hidden outposts still risk patching your hull and recharging your shield once—then immediately go dark.
   - **UI principle:** Do *not* print `"Evacuated"` or `"Dry"` or explain what happened. Before use, the outpost shows a subtle pulsing beacon and a dock/hail action; after use, the beacon dies on the map, and returning or trying to hail it yields only dead-air static: **`...zzzkshhh...`**
 - **The First Ones & Dormant Monoliths:** An ancient vanished species (or coalition of species) wiped out by the Xnyx. They left behind the Jumpgate Network and dormant **Monoliths** that only the Xnyx and your ship can interface with.
@@ -22,7 +22,7 @@ Working design notes for re-theming and evolving **Pocket Delve** into a sci-fi 
 
 ### Unified 2d6 Engine (No Stat Split)
 - Keep **one unified combat/hazard stat**—**Ship Power (`PWR`)**—so there is no split between "weapon ATK" and "hazard shield rating."
-- **Starting Sheet:** `5 Hull`, `2` stacked Module slots (`+1 / +2 / +3 PWR`), `3` Consumable slots (`4` with *Auxiliary Tech Bay*), Cipher Key counter, Subsystems (Monolith skills) & Prototype Modules (Vault artifacts).
+- **Starting Sheet:** `5 Hull`, `2` stacked Module slots (`+1 / +2 / +3 PWR`), `3` Consumable slots (`4` with *Auxiliary Tech Bay*), Encrypted Chart counter, Subsystems (Monolith skills) & Prototype Modules (Ruins artifacts).
 - **Threat Colors:** Keep the minimalist 5-color indicator (Blue `85%+`, Green `65–84%`, Yellow `45–64%`, Orange `20–44%`, Red `<20%`), updating live as consumables or *Reactor Bleed* are toggled. Drops remain hidden until cleared.
 - **Roll Resolution:** `2d6 + stacked Modules + Consumables/Subsystems` vs. Threat strength.
 
@@ -30,7 +30,7 @@ Working design notes for re-theming and evolving **Pocket Delve** into a sci-fi 
 
 | Category | Role (Pocket Delve) | Examples & Strength | Drop Role | Loss Behavior |
 | :--- | :--- | :--- | :--- | :--- |
-| **Xnyx Fleet** | Monster blockers | Drone (`5`), Corvette (`8`), Warden/Inquisitor (`9`, **Cipher Key**), Frigate (`10`), Cruiser (`12`, 2 dmg), Destroyer (`12`, 2 dmg) | Ship Modules (`+1/+2/+3 PWR`), Cipher Keys, Salvage | **Blocks passage** until beaten (unless *Cloaking Drive* or *Subspace Jammer* is used). |
+| **Xnyx Fleet** | Monster blockers | Drone (`5`), Corvette (`8`), Pathkeeper/Inquisitor (`9`, **Encrypted Chart**), Frigate (`10`), Cruiser (`12`, 2 dmg), Destroyer (`12`, 2 dmg) | Ship Modules (`+1/+2/+3 PWR`), Encrypted Charts, Salvage | **Blocks passage** until beaten (unless *Cloaking Drive* or *Subspace Jammer* is used). |
 | **Cosmic Hazards** | Wild-space utility slots (`Spider`, `Mummy`, etc.) | Ion Storm (`6`), Radiation Belt (`10`), Gravity Shear (optional Core hazard) | Consumables (*Overclock, Singularity Surge, Probability Rerouter, Nanite Patch, Subspace Jammer*) | **Proposed distinction:** *Brute-forceable on Loss* — take `1 Hull`, **but still push into the system** (gives rush builds a risk-reward lever to dodge Xnyx blockades). |
 | **Boss Encounter** | `Vault Wyrm` | **Schwarzschild Harvester** (`16`, 2 dmg) | Horizon breach + `500◆` + **Victory** | Resists *Subspace Jammer*. Winning survives the run past it into the Core Black Hole. |
 
@@ -43,7 +43,7 @@ Working design notes for re-theming and evolving **Pocket Delve** into a sci-fi 
 | `Entrance` | **Crash-Warp Point** | 1 (Outer Rim, `0,0`) | Starting star with 3 jumpgates into the Outer Rim. |
 | `Fountain` | **Sympathizer Outpost** | 2/run (Outer + Mid; 0 in Core) | One-use full Hull repair + shield recharge. Beacon dies after use; hailing returns `...zzzkshhh...`. |
 | `Book of Knowledge` | **First Ones' Monolith** | 2/run (Outer + Mid) | Revives 1 of 3 fried ship subsystems (split 5 Combat / 5 Support; see §3). |
-| `Locked Chest` | **Xnyx Supply Vault** | 3/run (1 per band) | Unlocked with 1 **Cipher Key** (from Xnyx Wardens, 4/run). Offers unique Prototype Module (Artifact) or Tier 3 Gear + Salvage bundle. |
+| `Locked Chest` | **First One Ruins** | 3/run (1 per band) | Discovered with 1 **Encrypted Chart** (from Xnyx Pathkeepers, 4/run). Offers unique Prototype Module (Artifact) or Tier 3 Gear + Salvage bundle. |
 | `Portal α / β / γ` | **Wormhole Gates (`α↔α`, `β↔β`)** | 4 endpoints / 2 pairs (no `γ`) | **Separate pairs prevent instant Outer→Core skipping:** Outer Rim `α` ↔ Mid Rim `α` lands you in Mid Rim; a separate, non-adjacent Mid Rim `β` ↔ Core `β` connects to the Galactic Core. Discovering one end reveals *only* the lone floating terminus star (no outgoing jumpgates or neighbors until you jump through). |
 
 ### Consumables (5 Slots, Aligned with `main` PR #2)
@@ -61,7 +61,7 @@ Working design notes for re-theming and evolving **Pocket Delve** into a sci-fi 
 - **Horizon Breached:** `+500` (+ `500◆` salvage)
 - **Unvisited Stars (staying off Xnyx sensors):** `+35` each (`victory` only)
 - **Salvage Collected:** `1:1` (`+1` per `◆`; default salvage `+25◆`, doubled with merchant prototype)
-- **Xnyx Vaults Cracked:** `+50` each (up to 3)
+- **First One Ruins Discovered:** `+50` each (up to 3)
 - **Unused Sympathizer Outposts (cover preserved):** `+75` each (up to 2)
 - **Remaining Hull:** `+25` each
 

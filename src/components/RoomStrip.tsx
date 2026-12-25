@@ -129,15 +129,15 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
         <div className="room-strip-row">
           <div className="room-strip-info">
             <ChestIcon opened={false} size={22} />
-            <span className="room-strip-label">Xnyx Supply Vault</span>
+            <span className="room-strip-label">First One Ruins</span>
           </div>
           {state.keys > 0 ? (
             <button className="room-strip-btn primary" onClick={onOpenChest}>
-              Unlock (1 Key)
+              Discover (1 Chart)
             </button>
           ) : (
             <span className="room-strip-muted" style={{ fontSize: 12, fontWeight: 700 }}>
-              Need Cipher Key
+              Need Encrypted Chart
             </span>
           )}
         </div>

@@ -209,7 +209,7 @@ export const MonsterIcon: React.FC<{ kind: MonsterKind; size?: number }> = ({
           <polygon points="24,14 28,22 24,25 20,22" fill="#f87171" />
         </svg>
       );
-    case 'jailer': // Xnyx Warden (Key)
+    case 'jailer': // Xnyx Pathkeeper (Encrypted Chart)
       return (
         <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
           <polygon points="24,7 39,16 39,32 24,41 9,32 9,16" fill="#1f2937" stroke="#facc15" strokeWidth="2.2" />

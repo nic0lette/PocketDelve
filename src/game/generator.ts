@@ -709,7 +709,7 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   tiles[mono2].book = { read: false, category: 'support', options: supportOptions };
   used.add(mono2);
 
-  // 10. Xnyx Supply Vaults (3 total: 1 per band, 3 unique Prototypes)
+  // 10. First One Ruins (3 total: 1 per band, 3 unique Prototypes)
   const vaultTrinkets = shuffle(rng, ALL_TRINKET_IDS).slice(0, 3);
   const oVault = pick(rng, outerKeys.filter((k) => !used.has(k) && tiles[k].distance >= 2));
   const mVault = pick(rng, midKeys.filter((k) => !used.has(k)));

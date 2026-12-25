@@ -524,7 +524,7 @@ describe('describeLootCategory non-spoiler labels', () => {
       orc: { kind: 'module', label: 'Drops: Ship Power Module' },
       golem: { kind: 'module', label: 'Drops: Ship Power Module' },
       shadow_knight: { kind: 'module', label: 'Drops: Ship Power Module' },
-      jailer: { kind: 'key', label: 'Drops: Cipher Key' },
+      jailer: { kind: 'key', label: 'Drops: Encrypted Chart' },
       spider: { kind: 'consumable', label: 'Drops: Consumable' },
       mummy: { kind: 'consumable', label: 'Drops: Consumable' },
       gravity_shear: { kind: 'consumable', label: 'Drops: Consumable' },

@@ -113,7 +113,7 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({
           })}
         </div>
 
-        <div className="key-badge" aria-label={`${state.keys} cipher keys`}>
+        <div className="key-badge" aria-label={`${state.keys} encrypted charts`}>
           <KeyIcon size={14} />
           <span>{state.keys}</span>
         </div>
