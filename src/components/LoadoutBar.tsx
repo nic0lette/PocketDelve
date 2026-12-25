@@ -44,9 +44,9 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({
         >
           <div
             className="hero-chip-avatar"
-            style={{ background: 'radial-gradient(circle at 35% 35%, #0e7490, #082036)' }}
+            style={{ background: 'radial-gradient(circle at 35% 35%, #2e1065, #0c1638)' }}
           >
-            <AdventurerIcon size={17} />
+            <AdventurerIcon size={23} />
           </div>
           <div style={{ textAlign: 'left' }}>
             <div className="hero-chip-atk">+{atk}</div>

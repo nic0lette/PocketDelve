@@ -723,6 +723,26 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             <stop offset="45%" stopColor="#fb923c" stopOpacity="0.24" />
             <stop offset="100%" stopColor="#fb923c" stopOpacity="0" />
           </radialGradient>
+          <radialGradient id="voidhawkBoardHull" cx="38%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="#38bdf8" />
+            <stop offset="28%" stopColor="#2563eb" />
+            <stop offset="62%" stopColor="#1e3a8a" />
+            <stop offset="100%" stopColor="#13163b" />
+          </radialGradient>
+          <linearGradient id="voidhawkBoardRim" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#bae6fd" />
+            <stop offset="100%" stopColor="#d8b4fe" />
+          </linearGradient>
+          <radialGradient id="voidhawkBoardCore" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="45%" stopColor="#a5f3fc" />
+            <stop offset="100%" stopColor="#e879f9" />
+          </radialGradient>
+          <linearGradient id="voidhawkBoardTail" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#c084fc" stopOpacity="0.85" />
+            <stop offset="55%" stopColor="#38bdf8" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+          </linearGradient>
           {wormholePairs.map((pair) => (
             <React.Fragment key={`grads_${pair.pairId}`}>
               <linearGradient
@@ -1170,8 +1190,8 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                 {isHero && (
                   <circle
                     r="18.5"
-                    fill="rgba(34,211,238,0.14)"
-                    stroke="#22d3ee"
+                    fill="rgba(129,140,248,0.14)"
+                    stroke="#67e8f9"
                     strokeWidth="1.6"
                     className="star-pulse"
                   />
@@ -1406,29 +1426,93 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                 ) : (
                   <>
                     <circle
-                      r="8"
+                      r={isHero ? 10.5 : 8}
                       fill={t.visited ? '#0a1220' : '#080e19'}
                       stroke={zCol}
                       strokeWidth={t.visited ? 1.4 : 1.1}
                       opacity={t.visited ? 0.9 : 0.6}
                     />
-                    <circle r="2.2" fill={zCol} opacity={t.visited ? 1 : 0.65} />
+                    {!isHero && <circle r="2.2" fill={zCol} opacity={t.visited ? 1 : 0.65} />}
                   </>
                 )}
 
-                {/* Player Ship marker (drawn cleanly on top of current safe star) */}
+                {/* Player Ship marker — smaller all-convex Voidhawk centered inside the circle */}
                 {isHero && (
-                  <polygon
-                    points="0,-16 4.6,-7 0,-9.5 -4.6,-7"
-                    fill="#67e8f9"
-                    stroke="#050810"
-                    strokeWidth="0.9"
-                  />
+                  <g transform="translate(0, 0)" pointerEvents="none">
+                    {/* Delicate trailing bio-filaments */}
+                    <g fill="none" stroke="url(#voidhawkBoardTail)" strokeWidth="0.9" strokeLinecap="round">
+                      <path d="M -1.5 6.8 C -1.8 8.2, -1.3 9.2, -2.1 10.2" />
+                      <path d="M 1.5 6.8 C 1.8 8.2, 1.3 9.2, 2.1 10.2" />
+                      <path d="M 0 7 C 0 8.4, 0 9.4, 0 10.4" strokeWidth="0.75" opacity="0.85" />
+                    </g>
+
+                    {/* Dark contrast backing so the ship pops cleanly over any landmark/node */}
+                    <path
+                      d="M 0 -8.2 C 3.2 -6.8, 5.5 -2.8, 5.6 1 C 5.7 4.7, 3.3 7, 0 7 C -3.3 7, -5.7 4.7, -5.6 1 C -5.5 -2.8, -3.2 -6.8, 0 -8.2 Z"
+                      fill="#050810"
+                      stroke="#050810"
+                      strokeWidth="2.4"
+                      strokeLinejoin="round"
+                    />
+
+                    {/* Main midnight-blue all-convex living carapace */}
+                    <path
+                      d="M 0 -8.2 C 3.2 -6.8, 5.5 -2.8, 5.6 1 C 5.7 4.7, 3.3 7, 0 7 C -3.3 7, -5.7 4.7, -5.6 1 C -5.5 -2.8, -3.2 -6.8, 0 -8.2 Z"
+                      fill="url(#voidhawkBoardHull)"
+                      stroke="url(#voidhawkBoardRim)"
+                      strokeWidth="1.05"
+                      strokeLinejoin="round"
+                    />
+
+                    {/* Marbled purple neural webbing & dorsal sheen */}
+                    <g fill="none" strokeLinecap="round">
+                      <path
+                        d="M 0 -7 C -1.5 -4.4, -3.4 -2, -3.8 1.5 C -4 3.6, -2.9 5.5, -1.4 6.4 M 0 -7 C 1.5 -4.4, 3.4 -2, 3.8 1.5 C 4 3.6, 2.9 5.5, 1.4 6.4"
+                        stroke="#a855f7"
+                        strokeWidth="1.15"
+                        opacity="0.46"
+                      />
+                      <path
+                        d="M 0 -6.6 C -1.3 -4.2, -3.1 -1.9, -3.6 1.4 C -3.8 3.2, -2.8 5, -1.4 6.1 M 0 -6.6 C 1.3 -4.2, 3.1 -1.9, 3.6 1.4 C 3.8 3.2, 2.8 5, 1.4 6.1"
+                        stroke="#e879f9"
+                        strokeWidth="0.62"
+                        opacity="0.82"
+                      />
+                      <path
+                        d="M -3.2 1.6 C -1.8 2.8, -0.8 3.2, 0 3.2 C 0.8 3.2, 1.8 2.8, 3.2 1.6"
+                        stroke="#e879f9"
+                        strokeWidth="0.55"
+                        opacity="0.65"
+                      />
+                      <path
+                        d="M -1.3 -6.6 C -3 -5.1, -4.1 -3, -4.5 -0.6"
+                        stroke="#7dd3fc"
+                        strokeWidth="0.7"
+                        opacity="0.4"
+                      />
+                    </g>
+
+                    {/* Bioluminescent affinity core */}
+                    <ellipse
+                      cx="0"
+                      cy="-1.4"
+                      rx="2"
+                      ry="2.6"
+                      fill="#c084fc"
+                      opacity="0.3"
+                      className="voidhawk-core-pulse"
+                    />
+                    <path
+                      d="M 0 -3.9 C 1.05 -2.6, 1.25 -1.3, 0 1 C -1.25 -1.3, -1.05 -2.6, 0 -3.9 Z"
+                      fill="url(#voidhawkBoardCore)"
+                      className="voidhawk-core-pulse"
+                    />
+                  </g>
                 )}
 
                 {/* Dropped salvage badge */}
                 {hasLoot && !hasThreat && (
-                  <g transform="translate(0, 17)">
+                  <g transform={isHero ? 'translate(0, 18.5)' : 'translate(0, 17)'}>
                     <rect
                       x="-18"
                       y="-6"

@@ -16,6 +16,7 @@ interface HeroSelectProps {
   savedRun?: SavedRunSummary | null;
   onResume?: () => void;
   onStart: (seed?: number) => void;
+  onOpenShipShowcase?: () => void;
 }
 
 export const HeroSelect: React.FC<HeroSelectProps> = ({
@@ -23,6 +24,7 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
   savedRun,
   onResume,
   onStart,
+  onOpenShipShowcase,
 }) => {
   const [showSeed, setShowSeed] = useState(false);
   const [seedText, setSeedText] = useState('');
@@ -38,19 +40,19 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
         <span className="title-badge">Single-Sector Jumpgate Roguelike</span>
         <div
           style={{
-            width: 58,
-            height: 58,
+            width: 68,
+            height: 68,
             borderRadius: '50%',
-            background: 'radial-gradient(circle at 35% 35%, #0e7490, #082036)',
-            border: '2px solid #67e8f9',
+            background: 'radial-gradient(circle at 38% 32%, #1e1b4b, #090d24 72%, #050810)',
+            border: '2px solid rgba(196, 181, 253, 0.72)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             margin: '6px auto 12px',
-            boxShadow: '0 8px 26px rgba(56, 189, 248, 0.28)',
+            boxShadow: '0 8px 28px rgba(139, 92, 246, 0.32), 0 0 18px rgba(56, 189, 248, 0.22)',
           }}
         >
-          <AdventurerIcon size={30} />
+          <AdventurerIcon size={48} />
         </div>
         <h1 className="title-h1">Event Horizon</h1>
         <p className="title-sub">
@@ -113,12 +115,25 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
       )}
 
       <div className="seed-toggle">
-        <button
-          style={{ fontSize: 12, color: 'var(--text-muted)', textDecoration: 'underline' }}
-          onClick={() => setShowSeed((v) => !v)}
-        >
-          {showSeed ? 'Hide custom seed' : 'Use custom seed'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+          <button
+            style={{ fontSize: 12, color: 'var(--text-muted)', textDecoration: 'underline' }}
+            onClick={() => setShowSeed((v) => !v)}
+          >
+            {showSeed ? 'Hide custom seed' : 'Use custom seed'}
+          </button>
+          {onOpenShipShowcase && (
+            <>
+              <span style={{ fontSize: 12, color: 'rgba(148,163,184,0.45)' }}>•</span>
+              <button
+                style={{ fontSize: 12, color: '#c4b5fd', textDecoration: 'underline' }}
+                onClick={onOpenShipShowcase}
+              >
+                Ship prototypes
+              </button>
+            </>
+          )}
+        </div>
         {showSeed && (
           <input
             className="seed-input"

@@ -5,6 +5,7 @@ import { DungeonBoard } from './components/DungeonBoard';
 import { HeroSelect, type SavedRunSummary } from './components/HeroSelect';
 import { LoadoutBar } from './components/LoadoutBar';
 import { RoomStrip } from './components/RoomStrip';
+import { ShipShowcase } from './components/ShipShowcase';
 import { TopBar } from './components/TopBar';
 import {
   acceptCombatResult,
@@ -58,12 +59,21 @@ function summarizeRun(run: GameState | null): SavedRunSummary | null {
   };
 }
 
+function isShipShowcaseUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    new URLSearchParams(window.location.search).has('ships') ||
+    window.location.hash === '#ships'
+  );
+}
+
 export const App: React.FC = () => {
   const [persisted, setPersisted] = useState<PersistedStats>(() => loadPersistedStats());
   const [state, setState] = useState<GameState | null>(() => loadActiveRun());
   const [savedSummary, setSavedSummary] = useState<SavedRunSummary | null>(() =>
     summarizeRun(loadActiveRun())
   );
+  const [showShipShowcase, setShowShipShowcase] = useState<boolean>(() => isShipShowcaseUrl());
   const [updateHandler, setUpdateHandler] = useState<(() => void) | null>(null);
   const [shaking, setShaking] = useState(false);
 
@@ -71,6 +81,16 @@ export const App: React.FC = () => {
   const recordedSeedRef = useRef<number | null>(null);
   const lastShakeLossRef = useRef<number>(0);
   const shakeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onHash = () => setShowShipShowcase(isShipShowcaseUrl());
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
+  }, []);
 
   useEffect(() => {
     stateRef.current = state;
@@ -236,6 +256,28 @@ export const App: React.FC = () => {
     </div>
   ) : null;
 
+  const openShipShowcase = () => {
+    setShowShipShowcase(true);
+    window.location.hash = 'ships';
+  };
+
+  const closeShipShowcase = () => {
+    setShowShipShowcase(false);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('ships');
+    url.hash = '';
+    window.history.replaceState(null, '', url.pathname + url.search);
+  };
+
+  if (showShipShowcase) {
+    return (
+      <div className="app-shell">
+        {updateBanner}
+        <ShipShowcase onBack={closeShipShowcase} />
+      </div>
+    );
+  }
+
   if (!state) {
     return (
       <div className="app-shell">
@@ -245,6 +287,7 @@ export const App: React.FC = () => {
           savedRun={savedSummary}
           onResume={resumeSavedRun}
           onStart={startRun}
+          onOpenShipShowcase={openShipShowcase}
         />
       </div>
     );
