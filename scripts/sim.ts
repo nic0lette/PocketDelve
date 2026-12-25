@@ -7,15 +7,15 @@ const profiles: BotProfile[] = ['cautious', 'balanced', 'rush'];
 const summaries = profiles.map((p) => runSimulationBatch(seeds, p));
 
 console.log(
-  `\nPocket Delve 3-Biome Simulator — 46 tiles (${RUN_COUNT} seeds × ${profiles.length} profiles = ${RUN_COUNT * profiles.length} runs)\n`
+  `\nEvent Horizon Hex Galaxy Simulator — 46 stars (${RUN_COUNT} seeds × ${profiles.length} profiles = ${RUN_COUNT * profiles.length} runs)\n`
 );
 
-console.log('Wayfinding (pure Green -> Gray -> Black color cues, zero cheating):');
+console.log('Wayfinding (Outer Rim -> Mid Rim -> Galactic Core, zero cheating):');
 console.log(
-  '| Profile  | Mtns % | Rooms→Mtns | Lava % | Rooms→Lava | Boss Spot % | Rooms→Boss | Avg Rooms (W)/46 | Timeouts |'
+  '| Profile  | Mid %  | Stars→Mid  | Core % | Stars→Core | Harv Spot %| Stars→Harv | Avg Stars (W)/46 | Timeouts |'
 );
 console.log(
-  '| :---     | :---:  | :---:      | :---:  | :---:      | :---:       | :---:      | :---:            | :---:    |'
+  '| :---     | :---:  | :---:      | :---:  | :---:      | :---:      | :---:      | :---:            | :---:    |'
 );
 for (const s of summaries) {
   console.log(
@@ -25,7 +25,7 @@ for (const s of summaries) {
 
 console.log('\nBalance & Scoring:');
 console.log(
-  '| Profile  | Win % | Boss Win % | Avg Score (W) | Unvisited (W) | Avg Fntn | Avg Chests | Avg Books | Deaths (E/M/El/B) |'
+  '| Profile  | Win % | Harv Win % | Avg Score (W) | Unvisited (W) | Avg Outp | Avg Vaults | Avg Mono  | Deaths (E/M/El/B) |'
 );
 console.log(
   '| :---     | :---: | :---:      | :---:         | :---:         | :---:    | :---:      | :---:     | :---:             |'
@@ -40,10 +40,10 @@ for (const s of summaries) {
 
 const bal = summaries.find((s) => s.profile === 'balanced');
 if (bal) {
-  console.log('\nBalanced Profile — Skill Win Rates:');
+  console.log('\nBalanced Profile — Subsystem Win Rates:');
   for (const st of bal.skillStats) {
     console.log(
-      `  ${SKILL_DEFS[st.skill].name.padEnd(18)} ${(st.winRate * 100).toFixed(1).padStart(5)}%  (${st.wins}/${st.picks} picks)`
+      `  ${SKILL_DEFS[st.skill].name.padEnd(22)} ${(st.winRate * 100).toFixed(1).padStart(5)}%  (${st.wins}/${st.picks} picks)`
     );
   }
 }

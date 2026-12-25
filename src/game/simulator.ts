@@ -23,7 +23,7 @@ import {
   useMendScroll,
   warpThroughPortal,
 } from './engine';
-import { getBanishableMonsterKeys, getProgressivePortalTargets, getReachableMap } from './movement';
+import { getBanishableMonsterKeys, getReachableMap, getWormholeTarget } from './movement';
 import { calculateCombatOdds, getWeaponsAtk } from './odds';
 import { mulberry32, type Rng } from './rng';
 import {
@@ -81,8 +81,8 @@ const SKILL_PRIORITY: Record<SkillId, number> = {
   spellweave: 8,
   tough_hide: 7,
   high_roller: 7,
+  hazard_shielding: 7,
   twin_strike: 6,
-  stalemate_strike: 6,
   shadowstep: 5,
 };
 
@@ -182,12 +182,12 @@ function countVisited(state: GameState): number {
 }
 
 function canTakeForwardPortal(profile: BotProfile, currentAtk: number, destZone: ZoneId): boolean {
-  if (destZone === 'mountains') {
+  if (destZone === 'mid') {
     if (profile === 'rush') return true;
     if (profile === 'balanced') return currentAtk >= 2;
     return currentAtk >= 3;
   }
-  if (destZone === 'lava') {
+  if (destZone === 'core') {
     if (profile === 'rush') return currentAtk >= 2;
     if (profile === 'balanced') return currentAtk >= 4;
     return currentAtk >= 5;
@@ -291,9 +291,7 @@ function executeCombat(
   while (next.combat?.phase === 'await_reroll' && rerollGuard < 6) {
     rerollGuard += 1;
     const c = next.combat;
-    if (c.outcome === 'tie' && next.skills.includes('stalemate_strike') && !c.relentlessUsed) {
-      next = rerollCombat(next, 'relentless', combatRng);
-    } else if (next.skills.includes('second_wind') && !c.secondWindUsed) {
+    if (next.skills.includes('second_wind') && !c.secondWindUsed) {
       next = rerollCombat(next, 'second_wind', combatRng);
     } else if (
       c.selectedScrollIds.some((id) => next.scrolls.find((s) => s.id === id)?.kind === 'charm')
@@ -325,7 +323,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
   let state = createInitialState(seed, { autoUpgradeWeapons: true });
 
   const innerBookKey = (Object.keys(state.tiles) as TileKey[]).find(
-    (k) => state.tiles[k].book && state.tiles[k].zone === 'valley'
+    (k) => state.tiles[k].book && state.tiles[k].zone === 'outer'
   );
 
   let turns = 0;
@@ -493,15 +491,15 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       }
     }
 
-    // 8b. Progressive one-sided portal leap (α -> β -> γ)
+    // 8b. 2-pair wormhole leap (α -> α into Mid, β -> β into Core)
     if (curTile.portal) {
-      const forwardDest = getProgressivePortalTargets(state.tiles, curTile.key).find(
-        (d) =>
-          !d.revealed &&
-          ZONE_RANK[d.zone] > ZONE_RANK[curTile.zone] &&
-          canTakeForwardPortal(profile, currentAtk, d.zone)
-      );
-      if (forwardDest) {
+      const forwardDest = getWormholeTarget(state.tiles, curTile.key);
+      if (
+        forwardDest &&
+        !forwardDest.activated &&
+        ZONE_RANK[forwardDest.zone] > ZONE_RANK[curTile.zone] &&
+        canTakeForwardPortal(profile, currentAtk, forwardDest.zone)
+      ) {
         state = warpThroughPortal(state, forwardDest.key);
         relaxBonus = 0;
         continue;
@@ -509,11 +507,12 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     } else {
       const readyPortalKey = safeKeys.find((k) => {
         if (k === state.heroKey || !state.tiles[k].portal) return false;
-        return getProgressivePortalTargets(state.tiles, k).some(
-          (d) =>
-            !d.revealed &&
-            ZONE_RANK[d.zone] > ZONE_RANK[state.tiles[k].zone] &&
-            canTakeForwardPortal(profile, currentAtk, d.zone)
+        const dest = getWormholeTarget(state.tiles, k);
+        return Boolean(
+          dest &&
+            !dest.activated &&
+            ZONE_RANK[dest.zone] > ZONE_RANK[state.tiles[k].zone] &&
+            canTakeForwardPortal(profile, currentAtk, dest.zone)
         );
       });
       if (readyPortalKey) {
@@ -679,12 +678,14 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
           bloodPact: false,
         });
         let value = odds.winPct;
+        // Hazard Shielding makes Cosmic Hazards zero-Hull-risk!
+        if (m.isHazard && state.skills.includes('hazard_shielding')) value = Math.max(value, 85);
         if (profile !== 'cautious') {
           value += ZONE_RANK[state.tiles[k].zone] * 10;
           if (hasUnrevealedDoor(state, k)) value += 8;
         }
         if (m.kind === 'jailer' && state.keys === 0 && cfg.preferChests) value += 12;
-        return { key: k, winPct: odds.winPct, value };
+        return { key: k, winPct: m.isHazard && state.skills.includes('hazard_shielding') ? 100 : odds.winPct, value };
       })
       .sort((a, b) => b.value - a.value);
 

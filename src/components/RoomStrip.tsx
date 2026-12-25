@@ -1,19 +1,20 @@
 import React from 'react';
 import { describeLoot } from '../game/content';
 import { canAutoUpgradeWeapon, getSalvageValue } from '../game/engine';
-import { getProgressivePortalTargets } from '../game/movement';
-import { ZONE_RANK, type GameState, type TileKey, type ZoneId } from '../game/types';
+import { getWormholeTarget } from '../game/movement';
+import type { GameState, TileKey, ZoneId } from '../game/types';
 import { BookIcon, ChestIcon, FountainIcon, PortalIcon, ScrollIcon, SwordIcon } from './Icons';
 
 const ZONE_LABELS: Record<ZoneId, string> = {
-  valley: 'Valley',
-  mountains: 'Mountains',
-  lava: 'Lava',
+  outer: 'Outer Rim',
+  mid: 'Mid Rim',
+  core: 'Core',
 };
 
 interface RoomStripProps {
   state: GameState;
   onDrinkFountain: () => void;
+  onHailOutpost: () => void;
   onOpenChest: () => void;
   onOpenBook: () => void;
   onWarpPortal: (destinationKey: TileKey) => void;
@@ -24,98 +25,111 @@ interface RoomStripProps {
 export const RoomStrip: React.FC<RoomStripProps> = ({
   state,
   onDrinkFountain,
+  onHailOutpost,
   onOpenChest,
   onOpenBook,
   onWarpPortal,
   onTakeFloorLoot,
   onSalvageFloorLoot,
 }) => {
-  if (state.phase !== 'playing' || state.combat) return null;
-
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return null;
   const tile = state.tiles[state.heroKey];
   if (!tile) return null;
 
-  const hasActiveFountain = Boolean(tile.fountain?.active);
-  const hasClosedChest = Boolean(tile.chest && !tile.chest.opened);
-  const hasUnreadBook = Boolean(tile.book && !tile.book.read);
-  const portalTargets = tile.portal ? getProgressivePortalTargets(state.tiles, tile.key) : [];
+  const hasActiveOutpost = Boolean(tile.fountain?.active);
+  const hasUsedOutpost = Boolean(tile.fountain && !tile.fountain.active);
+  const hasClosedVault = Boolean(tile.chest && !tile.chest.opened);
+  const hasUnreadMonolith = Boolean(tile.book && !tile.book.read);
+  const wormholeTarget = tile.portal ? getWormholeTarget(state.tiles, tile.key) : null;
   const floorLoot = tile.floorLoot;
 
   if (
-    !hasActiveFountain &&
-    !hasClosedChest &&
-    !hasUnreadBook &&
-    portalTargets.length === 0 &&
+    !hasActiveOutpost &&
+    !hasUsedOutpost &&
+    !hasClosedVault &&
+    !hasUnreadMonolith &&
+    !wormholeTarget &&
     floorLoot.length === 0
   ) {
     return null;
   }
 
   const needsHeal = state.hp < state.maxHp;
-  const needsBuckler = state.trinkets.includes('iron_buckler') && !state.bucklerReady;
-  const canDrink = needsHeal || needsBuckler;
+  const needsShield = state.trinkets.includes('iron_buckler') && !state.bucklerReady;
+  const canDock = needsHeal || needsShield;
   const salvageVal = getSalvageValue(state);
 
   return (
-    <div className="room-strip" role="region" aria-label="Room actions">
-      {tile.portal && portalTargets.length > 0 && (
+    <div className="room-strip" role="region" aria-label="System actions">
+      {tile.portal && wormholeTarget && (
         <div className="room-strip-row">
           <div className="room-strip-info">
-            <PortalIcon activated={true} size={22} />
-            <span className="room-strip-label">Portal {tile.portal.label}</span>
+            <PortalIcon
+              activated={true}
+              label={tile.portal.label}
+              pairId={tile.portal.pairId}
+              size={22}
+            />
+            <span className="room-strip-label">Wormhole {tile.portal.label}</span>
           </div>
-          <div className="room-strip-actions">
-            {portalTargets.map((dest) => {
-              const arrow = ZONE_RANK[dest.zone] > ZONE_RANK[tile.zone] ? '→' : '←';
-              return (
-                <button
-                  key={dest.key}
-                  className={`room-strip-btn ${!dest.revealed ? 'primary' : ''}`}
-                  onClick={() => onWarpPortal(dest.key)}
-                >
-                  {arrow} {dest.label} {ZONE_LABELS[dest.zone]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {hasUnreadBook && (
-        <div className="room-strip-row">
-          <div className="room-strip-info">
-            <BookIcon unread={true} size={22} />
-            <span className="room-strip-label">Book of Knowledge</span>
-          </div>
-          <button className="room-strip-btn primary" onClick={onOpenBook}>
-            Read
+          <button
+            className={`room-strip-btn ${!wormholeTarget.activated ? 'primary' : ''}`}
+            onClick={() => onWarpPortal(wormholeTarget.key)}
+          >
+            Warp → {ZONE_LABELS[wormholeTarget.zone]} {wormholeTarget.label}
           </button>
         </div>
       )}
 
-      {hasActiveFountain && (
+      {hasUnreadMonolith && tile.book && (
+        <div className="room-strip-row">
+          <div className="room-strip-info">
+            <BookIcon unread={true} category={tile.book.category} size={22} />
+            <span className="room-strip-label">
+              First Ones&apos; Monolith{' '}
+              <span className="room-strip-muted">
+                · {tile.book.category === 'combat' ? 'Combat' : 'Support'}
+              </span>
+            </span>
+          </div>
+          <button className="room-strip-btn primary" onClick={onOpenBook}>
+            Revive
+          </button>
+        </div>
+      )}
+
+      {hasActiveOutpost && (
         <div className="room-strip-row">
           <div className="room-strip-info">
             <FountainIcon active={true} size={22} />
             <span className="room-strip-label">
-              Fountain <span className="room-strip-muted">· {canDrink ? '1 use' : 'Full HP'}</span>
+              Sympathizer Outpost{' '}
+              <span className="room-strip-muted">· {canDock ? '1 use' : 'Full Hull'}</span>
             </span>
           </div>
-          <button
-            className="room-strip-btn primary"
-            disabled={!canDrink}
-            onClick={onDrinkFountain}
-          >
-            Drink
+          <button className="room-strip-btn primary" disabled={!canDock} onClick={onDrinkFountain}>
+            Dock
           </button>
         </div>
       )}
 
-      {hasClosedChest && (
+      {hasUsedOutpost && (
+        <div className="room-strip-row">
+          <div className="room-strip-info">
+            <FountainIcon active={false} size={22} />
+            <span className="room-strip-label room-strip-muted">Sympathizer Outpost</span>
+          </div>
+          <button className="room-strip-btn" onClick={onHailOutpost}>
+            Hail
+          </button>
+        </div>
+      )}
+
+      {hasClosedVault && (
         <div className="room-strip-row">
           <div className="room-strip-info">
             <ChestIcon opened={false} size={22} />
-            <span className="room-strip-label">Locked Chest</span>
+            <span className="room-strip-label">Xnyx Supply Vault</span>
           </div>
           {state.keys > 0 ? (
             <button className="room-strip-btn primary" onClick={onOpenChest}>
@@ -123,7 +137,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
             </button>
           ) : (
             <span className="room-strip-muted" style={{ fontSize: 12, fontWeight: 700 }}>
-              Need Key
+              Need Cipher Key
             </span>
           )}
         </div>

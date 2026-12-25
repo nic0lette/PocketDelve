@@ -15,104 +15,120 @@ import type {
 import { pick, type Rng } from './rng';
 
 export const SKILL_DEFS: Record<SkillId, SkillDef> = {
-  second_wind: {
-    id: 'second_wind',
-    name: 'Second Wind',
-    shortDesc: 'Reroll 1× per fight',
-    desc: 'Once per fight, reroll both dice after a Stalemate or Defeat.',
-    color: '#60a5fa',
-  },
-  shadowstep: {
-    id: 'shadowstep',
-    name: 'Shadowstep',
-    shortDesc: 'Slip past monsters',
-    desc: 'Walk straight through living monster rooms to safe rooms beyond.',
-    color: '#34d399',
-  },
   blood_pact: {
     id: 'blood_pact',
-    name: 'Blood Pact',
-    shortDesc: '−1 HP → +3 ATK',
-    desc: 'In combat (at 2+ HP), toggle −1 HP for +3 Attack.',
+    name: 'Reactor Bleed',
+    shortDesc: '−1 Hull → +3 PWR',
+    desc: 'In an encounter (at 2+ Hull), toggle −1 Hull for +3 Ship Power.',
     color: '#f87171',
-  },
-  spellweave: {
-    id: 'spellweave',
-    name: 'Spellweave',
-    shortDesc: '+1 slot + Firebolt & Banish',
-    desc: 'Gain +1 Scroll slot (4 total) and receive Firebolt (+2) & Banish scrolls.',
-    color: '#c084fc',
-  },
-  loaded_die: {
-    id: 'loaded_die',
-    name: 'Edge of Fortune',
-    shortDesc: 'Stalemates win',
-    desc: 'Matching a monster’s Strength counts as a Victory.',
-    color: '#fbbf24',
   },
   twin_strike: {
     id: 'twin_strike',
-    name: 'Twin Strike',
-    shortDesc: 'Doubles +2 ATK',
-    desc: 'Whenever both dice show the same number, add +2 Attack.',
+    name: 'Twin-Linked Fire',
+    shortDesc: 'Doubles +2 PWR',
+    desc: 'Whenever both dice show the same number, add +2 Ship Power.',
     color: '#fb923c',
+  },
+  high_roller: {
+    id: 'high_roller',
+    name: 'Targeting Matrix',
+    shortDesc: 'Each 6 adds +1 PWR',
+    desc: 'Every die that lands on 6 adds +1 Ship Power to your roll.',
+    color: '#a3e635',
+  },
+  loaded_die: {
+    id: 'loaded_die',
+    name: 'Edge Calibration',
+    shortDesc: 'Ties win',
+    desc: 'Matching a threat’s Strength counts as a Victory.',
+    color: '#fbbf24',
   },
   reroll_ones: {
     id: 'reroll_ones',
-    name: 'Surefoot',
+    name: 'Stabilized Thrusters',
     shortDesc: 'Reroll any 1 once',
     desc: 'Any die rolling a 1 is automatically rerolled once.',
     color: '#2dd4bf',
   },
-  high_roller: {
-    id: 'high_roller',
-    name: 'Keen Eye',
-    shortDesc: 'Each 6 adds +1 ATK',
-    desc: 'Every die that lands on 6 adds +1 Attack to your roll.',
-    color: '#a3e635',
+  shadowstep: {
+    id: 'shadowstep',
+    name: 'Cloaking Drive',
+    shortDesc: 'Slip past threats',
+    desc: 'Plot courses straight through Xnyx patrols and hazards to safe stars beyond.',
+    color: '#34d399',
   },
-  stalemate_strike: {
-    id: 'stalemate_strike',
-    name: 'Relentless',
-    shortDesc: 'Reroll on Stalemate',
-    desc: 'Once per fight, reroll both dice for free after a Stalemate.',
-    color: '#38bdf8',
+  spellweave: {
+    id: 'spellweave',
+    name: 'Auxiliary Tech Bay',
+    shortDesc: '+1 slot + Overclock & Jammer',
+    desc: 'Gain +1 Consumable slot (4 total) and receive Overclock (+2) & Subspace Jammer.',
+    color: '#c084fc',
   },
   tough_hide: {
     id: 'tough_hide',
-    name: 'Iron Resolve',
-    shortDesc: '+1 Max HP & heal 2',
-    desc: 'Permanently gain +1 Max HP and immediately heal +2 HP.',
+    name: 'Reinforced Bulkheads',
+    shortDesc: '+1 Max Hull & repair 2',
+    desc: 'Permanently gain +1 Max Hull and immediately repair +2 Hull.',
     color: '#f472b6',
+  },
+  second_wind: {
+    id: 'second_wind',
+    name: 'Emergency Reroute',
+    shortDesc: 'Reroll 1× per encounter',
+    desc: 'Once per encounter, reroll both dice after a Stalemate or Defeat.',
+    color: '#60a5fa',
+  },
+  hazard_shielding: {
+    id: 'hazard_shielding',
+    name: 'Hazard Shielding',
+    shortDesc: '0 Hull dmg vs Hazards',
+    desc: 'Defeats against Cosmic Hazards (Ion Storm, Radiation Belt) deal 0 Hull damage.',
+    color: '#38bdf8',
   },
 };
 
-export const ALL_SKILL_IDS: SkillId[] = Object.keys(SKILL_DEFS) as SkillId[];
+export const COMBAT_SKILL_IDS: SkillId[] = [
+  'blood_pact',
+  'twin_strike',
+  'high_roller',
+  'loaded_die',
+  'reroll_ones',
+];
+
+export const SUPPORT_SKILL_IDS: SkillId[] = [
+  'shadowstep',
+  'spellweave',
+  'tough_hide',
+  'second_wind',
+  'hazard_shielding',
+];
+
+export const ALL_SKILL_IDS: SkillId[] = [...COMBAT_SKILL_IDS, ...SUPPORT_SKILL_IDS];
 
 export const SCROLL_DEFS: Record<ScrollKind, ScrollDef> = {
   firebolt: {
     kind: 'firebolt',
-    name: 'Firebolt',
+    name: 'Overclock',
     shortLabel: '+2',
     bonus: 2,
-    desc: 'Adds +2 to this combat roll.',
+    desc: 'Adds +2 Ship Power to this roll.',
     usableInCombat: true,
     usableOutOfCombat: false,
     color: '#fb923c',
   },
   frost: {
     kind: 'frost',
-    name: 'Frost Lance',
+    name: 'Singularity Surge',
     shortLabel: '+3',
     bonus: 3,
-    desc: 'Adds +3 to this combat roll.',
+    desc: 'Adds +3 Ship Power to this roll.',
     usableInCombat: true,
     usableOutOfCombat: false,
     color: '#38bdf8',
   },
   charm: {
     kind: 'charm',
-    name: 'Lucky Charm',
+    name: 'Probability Core',
     shortLabel: 'RR',
     desc: 'Reroll both dice if you tie or lose (kept if first roll wins).',
     usableInCombat: true,
@@ -121,18 +137,18 @@ export const SCROLL_DEFS: Record<ScrollKind, ScrollDef> = {
   },
   mend: {
     kind: 'mend',
-    name: 'Mend',
-    shortLabel: '+2HP',
-    desc: 'Restore 2 HP outside combat.',
+    name: 'Nanite Patch',
+    shortLabel: '+2H',
+    desc: 'Restore 2 Hull outside encounters.',
     usableInCombat: false,
     usableOutOfCombat: true,
     color: '#4ade80',
   },
   banish: {
     kind: 'banish',
-    name: 'Banish',
-    shortLabel: 'BAN',
-    desc: 'Vanish any revealed non-boss monster from the dungeon (no loot dropped).',
+    name: 'Subspace Jammer',
+    shortLabel: 'JAM',
+    desc: 'Disperse any revealed non-boss Xnyx patrol or Cosmic Hazard (no salvage).',
     usableInCombat: false,
     usableOutOfCombat: true,
     color: '#c084fc',
@@ -142,44 +158,44 @@ export const SCROLL_DEFS: Record<ScrollKind, ScrollDef> = {
 export const TRINKET_DEFS: Record<TrinketId, TrinketDef> = {
   vampire_fang: {
     id: 'vampire_fang',
-    name: 'Vampire Fang',
-    shortDesc: 'Heal 1 on Str 9+ kill',
-    desc: 'Defeating a monster of Strength 9 or higher restores 1 HP.',
+    name: 'Hull Siphon',
+    shortDesc: 'Repair 1 on Str 9+ win',
+    desc: 'Clearing a threat of Strength 9 or higher repairs 1 Hull.',
     color: '#ef4444',
   },
   iron_buckler: {
     id: 'iron_buckler',
-    name: 'Iron Buckler',
-    shortDesc: 'Block 1st loss (fountain recharge)',
-    desc: 'Ignore damage from your next Defeat. Recharges when you drink a Fountain.',
+    name: 'Deflector Shield',
+    shortDesc: 'Block 1st loss (outpost recharge)',
+    desc: 'Ignore damage from your next Defeat. Recharges when you dock at a Sympathizer Outpost.',
     color: '#94a3b8',
   },
   scouts_lantern: {
     id: 'scouts_lantern',
-    name: "Scout's Lantern",
-    shortDesc: 'Reveal 2 tiles deep',
-    desc: 'Doorway scouting reveals rooms up to 2 steps away.',
+    name: 'Deep-Space Scanner',
+    shortDesc: 'Scan 2 jumps deep',
+    desc: 'Jumpgate scanning reveals star systems up to 2 hops away.',
     color: '#fde047',
   },
   dragonbane: {
     id: 'dragonbane',
-    name: 'Dragonbane Seal',
-    shortDesc: '+2 ATK vs Str 10+',
-    desc: 'Gain +2 Attack against Stone Golems, Shadow Knights, and the Vault Wyrm.',
+    name: 'Breach Amplifier',
+    shortDesc: '+2 PWR vs Str 10+',
+    desc: 'Gain +2 Ship Power against Strength 10+ threats and the Schwarzschild Harvester.',
     color: '#f43f5e',
   },
   golden_compass: {
     id: 'golden_compass',
-    name: 'Golden Compass',
-    shortDesc: 'Reveal Boss & Chests +100◆',
-    desc: 'Immediately reveals the Boss Lair and every Locked Chest, plus 100 Treasure.',
+    name: 'Subspace Beacon',
+    shortDesc: 'Reveal Harvester & Vaults +100◆',
+    desc: 'Immediately reveals the Core Harvester and every Xnyx Vault, plus 100 Salvage.',
     color: '#eab308',
   },
   merchant_charm: {
     id: 'merchant_charm',
-    name: 'Merchant Charm',
+    name: 'Salvage Rig',
     shortDesc: '+150◆ & Salvage pays +50◆',
-    desc: 'Immediately gain 150 Treasure, and salvaging unwanted gear pays +50◆.',
+    desc: 'Immediately gain 150 Salvage, and recycling unwanted gear pays +50◆.',
     color: '#fbbf24',
   },
 };
@@ -187,9 +203,9 @@ export const TRINKET_DEFS: Record<TrinketId, TrinketDef> = {
 export const ALL_TRINKET_IDS: TrinketId[] = Object.keys(TRINKET_DEFS) as TrinketId[];
 
 const WEAPON_NAMES: Record<1 | 2 | 3, string[]> = {
-  1: ['Dagger', 'Shortsword'],
-  2: ['Mace', 'Battleaxe'],
-  3: ['Greatsword', 'Runeblade'],
+  1: ['Pulse Turret', 'Ion Thruster'],
+  2: ['Phase Cannon', 'Plasma Coil'],
+  3: ['Nova Lance', 'Aegis Array'],
 };
 
 export function makeWeapon(rng: Rng, tier: 1 | 2 | 3, id: string, preferredName?: string): Weapon {
@@ -201,16 +217,25 @@ export function makeScroll(kind: ScrollKind, id: string): ScrollItem {
   return { id, kind };
 }
 
-export const MONSTER_TEMPLATES: Record<MonsterKind, { name: string; strength: number; damage: number; isBoss: boolean }> = {
-  rat: { name: 'Giant Rat', strength: 5, damage: 1, isBoss: false },
-  spider: { name: 'Cave Spider', strength: 6, damage: 1, isBoss: false },
-  skeleton: { name: 'Skeleton', strength: 8, damage: 1, isBoss: false },
-  jailer: { name: 'Jailer', strength: 9, damage: 1, isBoss: false },
-  orc: { name: 'Orc Raider', strength: 10, damage: 1, isBoss: false },
-  mummy: { name: 'Mummy', strength: 10, damage: 1, isBoss: false },
-  golem: { name: 'Stone Golem', strength: 12, damage: 2, isBoss: false },
-  shadow_knight: { name: 'Shadow Knight', strength: 12, damage: 2, isBoss: false },
-  boss: { name: 'Vault Wyrm', strength: 16, damage: 2, isBoss: true },
+export const MONSTER_TEMPLATES: Record<
+  MonsterKind,
+  { name: string; strength: number; damage: number; isBoss: boolean; isHazard: boolean }
+> = {
+  rat: { name: 'Xnyx Drone', strength: 5, damage: 1, isBoss: false, isHazard: false },
+  spider: { name: 'Ion Storm', strength: 6, damage: 1, isBoss: false, isHazard: true },
+  skeleton: { name: 'Xnyx Corvette', strength: 8, damage: 1, isBoss: false, isHazard: false },
+  jailer: { name: 'Xnyx Warden', strength: 9, damage: 1, isBoss: false, isHazard: false },
+  orc: { name: 'Xnyx Frigate', strength: 10, damage: 1, isBoss: false, isHazard: false },
+  mummy: { name: 'Radiation Belt', strength: 10, damage: 1, isBoss: false, isHazard: true },
+  golem: { name: 'Xnyx Cruiser', strength: 12, damage: 2, isBoss: false, isHazard: false },
+  shadow_knight: { name: 'Xnyx Destroyer', strength: 12, damage: 2, isBoss: false, isHazard: false },
+  boss: {
+    name: 'Schwarzschild Harvester',
+    strength: 16,
+    damage: 2,
+    isBoss: true,
+    isHazard: false,
+  },
 };
 
 export function createMonster(
@@ -226,10 +251,13 @@ export function createMonster(
   } else {
     switch (kind) {
       case 'rat':
-        loot = { type: 'weapon', weapon: makeWeapon(rng, 1, nextId(), 'Dagger') };
+        loot = { type: 'weapon', weapon: makeWeapon(rng, 1, nextId(), 'Pulse Turret') };
         break;
       case 'spider':
-        loot = { type: 'scroll', scroll: makeScroll(pick(rng, ['firebolt', 'mend'] as const), nextId()) };
+        loot = {
+          type: 'scroll',
+          scroll: makeScroll(pick(rng, ['firebolt', 'mend'] as const), nextId()),
+        };
         break;
       case 'skeleton':
         loot = {
@@ -241,7 +269,7 @@ export function createMonster(
         loot = { type: 'key', treasure: 15 };
         break;
       case 'orc':
-        loot = { type: 'weapon', weapon: makeWeapon(rng, 2, nextId(), 'Battleaxe') };
+        loot = { type: 'weapon', weapon: makeWeapon(rng, 2, nextId(), 'Plasma Coil') };
         break;
       case 'mummy':
         loot = {
@@ -250,10 +278,14 @@ export function createMonster(
         };
         break;
       case 'golem':
-        loot = { type: 'weapon', weapon: makeWeapon(rng, 3, nextId(), 'Greatsword') };
+        loot = { type: 'weapon', weapon: makeWeapon(rng, 3, nextId(), 'Nova Lance') };
         break;
       case 'shadow_knight':
-        loot = { type: 'weapon', weapon: makeWeapon(rng, 3, nextId(), 'Runeblade'), treasure: 50 };
+        loot = {
+          type: 'weapon',
+          weapon: makeWeapon(rng, 3, nextId(), 'Aegis Array'),
+          treasure: 50,
+        };
         break;
       case 'boss':
         loot = { type: 'treasure', amount: 500 };
@@ -266,6 +298,7 @@ export function createMonster(
     strength: tpl.strength,
     damage: tpl.damage,
     isBoss: tpl.isBoss,
+    isHazard: tpl.isHazard,
     loot,
     alive: true,
   };
@@ -297,12 +330,14 @@ export function describeLoot(loot: LootDrop): string {
         : `${loot.weapon.name} (+${loot.weapon.atk})`;
     case 'scroll': {
       const def = SCROLL_DEFS[loot.scroll.kind];
-      return loot.treasure ? `${def.name} (${def.shortLabel}) + ${loot.treasure}◆` : `${def.name} (${def.shortLabel})`;
+      return loot.treasure
+        ? `${def.name} (${def.shortLabel}) + ${loot.treasure}◆`
+        : `${def.name} (${def.shortLabel})`;
     }
     case 'key':
-      return loot.treasure ? `Key + ${loot.treasure}◆` : 'Key';
+      return loot.treasure ? `Cipher Key + ${loot.treasure}◆` : 'Cipher Key';
     case 'treasure':
-      return `${loot.amount}◆ Treasure`;
+      return `${loot.amount}◆ Salvage`;
   }
 }
 

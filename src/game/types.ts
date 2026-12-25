@@ -1,4 +1,4 @@
-export type Direction = 'N' | 'E' | 'S' | 'W';
+export type Direction = 'E' | 'NE' | 'NW' | 'W' | 'SW' | 'SE';
 
 export interface Coord {
   x: number;
@@ -16,7 +16,7 @@ export type SkillId =
   | 'twin_strike'
   | 'reroll_ones'
   | 'high_roller'
-  | 'stalemate_strike'
+  | 'hazard_shielding'
   | 'tough_hide';
 
 export interface SkillDef {
@@ -91,6 +91,7 @@ export interface Monster {
   strength: number;
   damage: number;
   isBoss: boolean;
+  isHazard: boolean;
   loot: LootDrop;
   alive: boolean;
 }
@@ -110,6 +111,7 @@ export interface ChestData {
 
 export interface BookData {
   read: boolean;
+  category: 'combat' | 'support';
   options: SkillId[];
 }
 
@@ -119,29 +121,44 @@ export interface FountainData {
 
 export interface PortalData {
   activated: boolean;
-  label: string;
+  label: 'α' | 'β';
+  pairId: 0 | 1;
+  targetKey: TileKey;
 }
 
-export type TileKind = 'entrance' | 'corridor' | 'monster' | 'fountain' | 'portal' | 'chest' | 'book' | 'boss';
+export type TileKind =
+  | 'entrance'
+  | 'corridor'
+  | 'monster'
+  | 'fountain'
+  | 'portal'
+  | 'chest'
+  | 'book'
+  | 'boss';
 
-export type ZoneId = 'valley' | 'mountains' | 'lava';
+export type ZoneId = 'outer' | 'mid' | 'core';
 
 export const ZONE_RANK: Record<ZoneId, number> = {
-  valley: 0,
-  mountains: 1,
-  lava: 2,
+  outer: 0,
+  mid: 1,
+  core: 2,
 };
 
 export interface Tile {
   key: TileKey;
   x: number;
   y: number;
+  bx: number;
+  by: number;
+  px: number;
+  py: number;
   doors: Record<Direction, boolean>;
   kind: TileKind;
   zone: ZoneId;
   distance: number;
   revealed: boolean;
   visited: boolean;
+  loneTerminus?: boolean;
   monster?: Monster;
   fountain?: FountainData;
   portal?: PortalData;
@@ -177,10 +194,10 @@ export interface ActiveCombat {
   doublesBonus: number;
   sixesBonus: number;
   secondWindUsed: boolean;
-  relentlessUsed: boolean;
   charmUsed: boolean;
   bloodPactPaid: boolean;
   outcome: CombatOutcome | null;
+  pushedThrough?: boolean;
   damageTaken: number;
   healedAmount: number;
   rerollCount: number;
@@ -244,6 +261,7 @@ export type GamePhase = 'title' | 'playing' | 'victory' | 'defeat';
 export interface GameState {
   phase: GamePhase;
   seed: number;
+  macroName: string;
   hp: number;
   maxHp: number;
   weapons: Weapon[];
@@ -270,20 +288,24 @@ export interface GameState {
   nextToastId: number;
 }
 
-export const DIRECTIONS: Direction[] = ['N', 'E', 'S', 'W'];
+export const DIRECTIONS: Direction[] = ['E', 'NE', 'NW', 'W', 'SW', 'SE'];
 
 export const DIR_OFFSET: Record<Direction, Coord> = {
-  N: { x: 0, y: -1 },
   E: { x: 1, y: 0 },
-  S: { x: 0, y: 1 },
+  NE: { x: 1, y: -1 },
+  NW: { x: 0, y: -1 },
   W: { x: -1, y: 0 },
+  SW: { x: -1, y: 1 },
+  SE: { x: 0, y: 1 },
 };
 
 export const OPPOSITE_DIR: Record<Direction, Direction> = {
-  N: 'S',
   E: 'W',
-  S: 'N',
+  NE: 'SW',
+  NW: 'SE',
   W: 'E',
+  SW: 'NE',
+  SE: 'NW',
 };
 
 export function toTileKey(x: number, y: number): TileKey {
@@ -293,4 +315,11 @@ export function toTileKey(x: number, y: number): TileKey {
 export function parseTileKey(key: TileKey): Coord {
   const [x, y] = key.split(',').map(Number);
   return { x, y };
+}
+
+export function hexDist(a: Coord, b: Coord): number {
+  const dq = a.x - b.x;
+  const dr = a.y - b.y;
+  const ds = (-a.x - a.y) - (-b.x - b.y);
+  return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(ds));
 }

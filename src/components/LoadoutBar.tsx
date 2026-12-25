@@ -10,7 +10,11 @@ interface LoadoutBarProps {
   onToggleBanish: () => void;
 }
 
-export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onToggleBanish }) => {
+export const LoadoutBar: React.FC<LoadoutBarProps> = ({
+  state,
+  onUseMend,
+  onToggleBanish,
+}) => {
   const [tip, setTip] = useState<string | null>(null);
   const atk = getWeaponsAtk(state.weapons);
 
@@ -33,20 +37,20 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
           onClick={() =>
             showTip(
               state.skills.length > 0
-                ? `Adventurer · ${state.skills.length} skill(s) learned`
-                : 'Adventurer · Find Books of Knowledge to learn skills'
+                ? `Starship · ${state.skills.length} subsystem(s) online`
+                : 'Starship · Find First Ones’ Monoliths to revive subsystems'
             )
           }
         >
           <div
             className="hero-chip-avatar"
-            style={{ background: 'linear-gradient(145deg, #e5b869, #b47d2a)' }}
+            style={{ background: 'radial-gradient(circle at 35% 35%, #0e7490, #082036)' }}
           >
             <AdventurerIcon size={17} />
           </div>
           <div style={{ textAlign: 'left' }}>
             <div className="hero-chip-atk">+{atk}</div>
-            <div className="hero-chip-sub">ATK</div>
+            <div className="hero-chip-sub">PWR</div>
           </div>
         </button>
 
@@ -57,8 +61,8 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
               <button
                 key={`w_${idx}`}
                 className={`slot-box ${w ? 'filled' : ''}`}
-                onClick={() => showTip(w ? `${w.name}: +${w.atk} Attack` : 'Empty weapon slot')}
-                aria-label={w ? `${w.name} plus ${w.atk}` : 'Empty weapon slot'}
+                onClick={() => showTip(w ? `${w.name}: +${w.atk} Ship Power` : 'Empty module bay')}
+                aria-label={w ? `${w.name} plus ${w.atk}` : 'Empty module bay'}
               >
                 {w ? (
                   <>
@@ -66,7 +70,7 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
                     <span>+{w.atk}</span>
                   </>
                 ) : (
-                  <SwordIcon size={15} color="rgba(255,255,255,0.22)" />
+                  <SwordIcon size={15} color="rgba(148,163,184,0.28)" />
                 )}
               </button>
             );
@@ -78,7 +82,7 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
             const s = state.scrolls[idx];
             if (!s) {
               return (
-                <div key={`s_${idx}`} className="slot-box" aria-label="Empty scroll slot">
+                <div key={`s_${idx}`} className="slot-box" aria-label="Empty consumable slot">
                   <span style={{ opacity: 0.25, fontSize: 13 }}>•</span>
                 </div>
               );
@@ -100,7 +104,7 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
                     showTip(`${def.name}: ${def.desc}`);
                   }
                 }}
-                aria-label={`${def.name} scroll`}
+                aria-label={def.name}
               >
                 <ScrollIcon kind={s.kind} size={15} />
                 <span>{def.shortLabel}</span>
@@ -109,7 +113,7 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
           })}
         </div>
 
-        <div className="key-badge" aria-label={`${state.keys} keys`}>
+        <div className="key-badge" aria-label={`${state.keys} cipher keys`}>
           <KeyIcon size={14} />
           <span>{state.keys}</span>
         </div>
@@ -123,7 +127,7 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
               <button
                 key={sId}
                 className="trinket-pill skill-pill"
-                onClick={() => showTip(`${def.name} (Skill): ${def.desc}`)}
+                onClick={() => showTip(`${def.name}: ${def.desc}`)}
               >
                 <span style={{ color: def.color, fontSize: 10, lineHeight: 1 }}>◆</span>
                 <span>{def.name}</span>
@@ -132,15 +136,15 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({ state, onUseMend, onTogg
           })}
           {state.trinkets.map((tId) => {
             const def = TRINKET_DEFS[tId];
-            const spentBuckler = tId === 'iron_buckler' && !state.bucklerReady;
+            const spentShield = tId === 'iron_buckler' && !state.bucklerReady;
             return (
               <button
                 key={tId}
-                className={`trinket-pill ${spentBuckler ? 'dim' : ''}`}
+                className={`trinket-pill ${spentShield ? 'dim' : ''}`}
                 onClick={() =>
                   showTip(
-                    spentBuckler
-                      ? `${def.name} (Spent — drink a Fountain to recharge)`
+                    spentShield
+                      ? `${def.name} (Spent — dock at a Sympathizer Outpost to recharge)`
                       : `${def.name}: ${def.desc}`
                   )
                 }

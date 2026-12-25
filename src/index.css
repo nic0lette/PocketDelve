@@ -1,22 +1,22 @@
 :root {
-  --bg: #121016;
-  --bg-elevated: #1c1822;
-  --bg-card: #221d2a;
-  --border: rgba(212, 175, 114, 0.22);
-  --border-strong: rgba(212, 175, 114, 0.48);
-  --gold: #e5b869;
-  --gold-soft: #f3d69c;
-  --text: #f3eee4;
-  --text-muted: #a99f93;
+  --bg: #050810;
+  --bg-elevated: #0b1220;
+  --bg-card: #0f172a;
+  --border: rgba(56, 189, 248, 0.22);
+  --border-strong: rgba(56, 189, 248, 0.5);
+  --gold: #38bdf8;
+  --gold-soft: #bae6fd;
+  --text: #e2e8f0;
+  --text-muted: #94a3b8;
   --good: #34d399;
   --warn: #fbbf24;
   --bad: #f87171;
   --cyan: #38bdf8;
   --purple: #c084fc;
-  --stone-lit: #2e2937;
-  --stone-lit-border: #594e63;
-  --stone-revealed: #211d28;
-  --stone-back: #17141d;
+  --stone-lit: #172033;
+  --stone-lit-border: #334155;
+  --stone-revealed: #0d1424;
+  --stone-back: #070b14;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
 }
@@ -1433,6 +1433,104 @@ button:disabled {
   background: linear-gradient(180deg, #34d399, #10b981);
   border-color: #a7f3d0;
   color: #052e16;
+}
+
+.star-board-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  background: #050810;
+}
+
+.wh-fade {
+  transition: opacity 220ms ease;
+}
+
+.star-pulse {
+  animation: starPulse 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes starPulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.14);
+  }
+}
+
+.map-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 8;
+}
+
+.map-ctrl-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: rgba(11, 18, 32, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  color: #bae6fd;
+  font-size: 17px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.map-ctrl-btn:active {
+  transform: scale(0.94);
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e0f2fe;
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.92), rgba(15, 23, 42, 0.95));
+  border-bottom: 1px solid rgba(56, 189, 248, 0.45);
+  z-index: 25;
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.update-banner-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  background: #38bdf8;
+  color: #050810;
+}
+
+.update-banner-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 15px;
+  color: #bae6fd;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 @media (min-width: 720px) {

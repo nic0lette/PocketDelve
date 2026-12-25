@@ -32,74 +32,55 @@ export const TopBar: React.FC<TopBarProps> = ({ state, onOpenRules, onRestart })
     prevHpRef.current = state.hp;
 
     if (state.hp < prevHp) {
-      const lost: number[] = [];
-      for (let i = state.hp; i < prevHp; i++) lost.push(i);
-      setHealedIndices([]);
-      setLostIndices(lost);
-      const timer = window.setTimeout(() => setLostIndices([]), 550);
-      return () => window.clearTimeout(timer);
+      const indices: number[] = [];
+      for (let i = state.hp; i < prevHp; i++) indices.push(i);
+      setLostIndices(indices);
+      const t = window.setTimeout(() => setLostIndices([]), 520);
+      return () => window.clearTimeout(t);
     }
-
-    const healed: number[] = [];
-    for (let i = prevHp; i < state.hp; i++) healed.push(i);
-    setLostIndices([]);
-    setHealedIndices(healed);
-    const timer = window.setTimeout(
-      () => setHealedIndices([]),
-      650 + healed.length * 90
-    );
-    return () => window.clearTimeout(timer);
+    const indices: number[] = [];
+    for (let i = prevHp; i < state.hp; i++) indices.push(i);
+    setHealedIndices(indices);
+    const t = window.setTimeout(() => setHealedIndices([]), 450);
+    return () => window.clearTimeout(t);
   }, [state.hp, state.seed]);
-
-  const firstHealed = healedIndices.length > 0 ? healedIndices[0] : 0;
 
   return (
     <header className="top-bar">
-      <div className="hearts-row" aria-label={`HP ${state.hp} of ${state.maxHp}`}>
-        {Array.from({ length: state.maxHp }).map((_, i) => {
-          const isLost = lostIndices.includes(i);
-          const isHealed = healedIndices.includes(i);
-          return (
-            <span
-              key={i}
-              className={`heart-slot ${isHealed ? 'heart-healing' : ''}`}
-              style={
-                isHealed
-                  ? { animationDelay: `${(i - firstHealed) * 90}ms` }
-                  : undefined
-              }
-            >
-              <HeartIcon filled={i < state.hp} size={18} />
-              {isLost && (
-                <span className="heart-ghost-lost" aria-hidden="true">
-                  <HeartIcon filled={true} size={18} />
-                </span>
-              )}
-            </span>
-          );
-        })}
-      </div>
-
-      <div className="top-metrics">
-        <span className="metric-pill gold" title="Treasure">
+      <div className="top-bar-left">
+        <div className="hearts-row" aria-label={`Hull ${state.hp} of ${state.maxHp}`}>
+          {Array.from({ length: state.maxHp }).map((_, i) => {
+            const cls = lostIndices.includes(i)
+              ? 'heart-pop heart-lost'
+              : healedIndices.includes(i)
+                ? 'heart-pop heart-healed'
+                : 'heart-pop';
+            return (
+              <span key={i} className={cls}>
+                <HeartIcon filled={i < state.hp} size={17} />
+              </span>
+            );
+          })}
+        </div>
+        <div className="stat-pill" aria-label={`Salvage ${state.treasure}`}>
           ◆ {state.treasure}
-        </span>
-        <span className="metric-pill" title="Rooms visited">
+        </div>
+        <div className="stat-pill muted" aria-label={`${visitedCount} of ${tiles.length} stars`}>
           {visitedCount}/{tiles.length}
-        </span>
+        </div>
         {bossSpotted && (
-          <span className="metric-pill boss" title="Vault Wyrm spotted">
-            Wyrm
-          </span>
+          <div className="stat-pill" style={{ color: '#fda4af' }}>
+            Harvester
+          </div>
         )}
       </div>
 
-      <div className="top-actions">
-        <button className="icon-btn" onClick={onOpenRules} aria-label="Quick rules">
+      <div className="top-bar-right">
+        <button className="icon-btn" onClick={onOpenRules} aria-label="Settings and Rules">
           ?
         </button>
-        <button className="icon-btn" onClick={onRestart} aria-label="New run / menu">
-          ↻
+        <button className="icon-btn" onClick={onRestart} aria-label="New Run">
+          ↺
         </button>
       </div>
     </header>

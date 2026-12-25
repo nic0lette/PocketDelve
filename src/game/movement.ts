@@ -1,7 +1,6 @@
 import {
   DIR_OFFSET,
   DIRECTIONS,
-  ZONE_RANK,
   toTileKey,
   type GameState,
   type Tile,
@@ -18,7 +17,7 @@ export function getSightDepth(state: Pick<GameState, 'trinkets'>): number {
 }
 
 /**
- * Computes all tile keys revealed from originKey within sightDepth steps along open doorways.
+ * Computes all tile keys revealed from originKey within sightDepth steps along open hex jumpgates.
  */
 export function computeRevealedTiles(
   tiles: Record<TileKey, Tile>,
@@ -54,54 +53,50 @@ export interface ReachableMap {
 
 export interface PortalTarget {
   key: TileKey;
-  label: string;
+  label: 'α' | 'β';
+  pairId: 0 | 1;
   zone: ZoneId;
   revealed: boolean;
   activated: boolean;
+  loneTerminus: boolean;
 }
 
 /**
- * Progressive portal links: α (Valley) ↔ β (Mountains) ↔ γ (Lava).
- * Returns adjacent-biome portals ordered by zone rank ascending.
+ * Returns the single twin endpoint for a wormhole gate (2 separate pairs: α↔α and β↔β).
  */
-export function getProgressivePortalTargets(
+export function getWormholeTarget(
   tiles: Record<TileKey, Tile>,
   fromKey: TileKey
-): PortalTarget[] {
+): PortalTarget | null {
   const fromTile = tiles[fromKey];
-  if (!fromTile?.portal) return [];
-  const fromRank = ZONE_RANK[fromTile.zone];
-  const targets: PortalTarget[] = [];
-  for (const key of Object.keys(tiles) as TileKey[]) {
-    if (key === fromKey) continue;
-    const t = tiles[key];
-    if (!t.portal) continue;
-    if (Math.abs(ZONE_RANK[t.zone] - fromRank) === 1) {
-      targets.push({
-        key,
-        label: t.portal.label,
-        zone: t.zone,
-        revealed: t.revealed,
-        activated: t.portal.activated,
-      });
-    }
-  }
-  return targets.sort((a, b) => ZONE_RANK[a.zone] - ZONE_RANK[b.zone]);
+  if (!fromTile?.portal) return null;
+  const dest = tiles[fromTile.portal.targetKey];
+  if (!dest?.portal) return null;
+  return {
+    key: dest.key,
+    label: dest.portal.label,
+    pairId: dest.portal.pairId,
+    zone: dest.zone,
+    revealed: dest.revealed,
+    activated: dest.portal.activated,
+    loneTerminus: Boolean(dest.loneTerminus),
+  };
 }
 
 /**
- * Computes shortest safe movement paths (using progressive activated portals when shorter,
- * and allowing Shadowstep to transit through living monsters)
- * and all reachable living monsters along with their nearest approach safe tile.
+ * Computes shortest safe movement paths (using linked activated wormhole pairs when shorter,
+ * and allowing Cloaking Drive / shadowstep to transit through living threats)
+ * and all reachable living threats along with their nearest approach safe star.
  */
-export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'skills'>): ReachableMap {
+export function getReachableMap(
+  state: Pick<GameState, 'tiles' | 'heroKey' | 'skills'>
+): ReachableMap {
   const { tiles, heroKey, skills } = state;
   const canShadowstep = skills.includes('shadowstep');
 
   const safePaths: Record<TileKey, TileKey[]> = { [heroKey]: [heroKey] };
   const dist: Record<TileKey, number> = { [heroKey]: 0 };
 
-  // BFS queue over *revealed* tiles we can step into/through
   const queue: TileKey[] = [heroKey];
   let idx = 0;
 
@@ -114,20 +109,22 @@ export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'sk
 
     const neighbors: TileKey[] = [];
 
-    for (const dir of DIRECTIONS) {
-      if (!curTile.doors[dir]) continue;
-      const nextKey = toTileKey(curTile.x + DIR_OFFSET[dir].x, curTile.y + DIR_OFFSET[dir].y);
-      const nextTile = tiles[nextKey];
-      if (!nextTile || !nextTile.revealed) continue;
-      neighbors.push(nextKey);
+    // Normal jumpgate lanes (skip outgoing lanes from unvisited loneTerminus beacons)
+    if (!curTile.loneTerminus) {
+      for (const dir of DIRECTIONS) {
+        if (!curTile.doors[dir]) continue;
+        const nextKey = toTileKey(curTile.x + DIR_OFFSET[dir].x, curTile.y + DIR_OFFSET[dir].y);
+        const nextTile = tiles[nextKey];
+        if (!nextTile || !nextTile.revealed || nextTile.loneTerminus) continue;
+        neighbors.push(nextKey);
+      }
     }
 
-    // Progressive portal jump: from an activated portal to any revealed adjacent-tier portal
+    // 1-tap wormhole transit once BOTH ends of the pair have been activated (visited/warped through)
     if (curTile.portal?.activated) {
-      for (const target of getProgressivePortalTargets(tiles, curKey)) {
-        if (target.revealed) {
-          neighbors.push(target.key);
-        }
+      const twin = tiles[curTile.portal.targetKey];
+      if (twin?.portal?.activated && twin.revealed) {
+        neighbors.push(twin.key);
       }
     }
 
@@ -146,7 +143,6 @@ export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'sk
     }
   }
 
-  // Filter out monster tiles from safePaths destination (even Shadowstep can't STOP on a monster)
   const finalSafePaths: Record<TileKey, TileKey[]> = {};
   for (const key of Object.keys(safePaths) as TileKey[]) {
     if (!hasLivingMonster(tiles[key])) {
@@ -154,16 +150,16 @@ export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'sk
     }
   }
 
-  // Find every revealed living monster reachable from a safe tile via an open doorway
   const attackableMonsters: Record<TileKey, { approachKey: TileKey; path: TileKey[] }> = {};
   for (const safeKey of Object.keys(finalSafePaths) as TileKey[]) {
     const safeTile = tiles[safeKey];
+    if (safeTile.loneTerminus) continue;
     const safePath = finalSafePaths[safeKey];
     for (const dir of DIRECTIONS) {
       if (!safeTile.doors[dir]) continue;
       const mKey = toTileKey(safeTile.x + DIR_OFFSET[dir].x, safeTile.y + DIR_OFFSET[dir].y);
       const mTile = tiles[mKey];
-      if (!mTile || !mTile.revealed || !hasLivingMonster(mTile)) continue;
+      if (!mTile || !mTile.revealed || mTile.loneTerminus || !hasLivingMonster(mTile)) continue;
       const existing = attackableMonsters[mKey];
       if (!existing || safePath.length < existing.path.length) {
         attackableMonsters[mKey] = { approachKey: safeKey, path: safePath };
@@ -175,14 +171,14 @@ export function getReachableMap(state: Pick<GameState, 'tiles' | 'heroKey' | 'sk
 }
 
 /**
- * Returns tile keys that are NOT revealed yet but touch a revealed tile via an open doorway.
- * Shown on the board as face-down mystery tile backs.
+ * Returns tile keys that are NOT revealed yet but touch a revealed non-lone-terminus tile
+ * via an open jumpgate. Shown on the map as uncharted '?' nodes.
  */
 export function getMysteryDoorNeighborKeys(tiles: Record<TileKey, Tile>): TileKey[] {
   const result = new Set<TileKey>();
   for (const key of Object.keys(tiles) as TileKey[]) {
     const t = tiles[key];
-    if (!t.revealed) continue;
+    if (!t.revealed || t.loneTerminus) continue;
     for (const dir of DIRECTIONS) {
       if (!t.doors[dir]) continue;
       const nk = toTileKey(t.x + DIR_OFFSET[dir].x, t.y + DIR_OFFSET[dir].y);
@@ -197,6 +193,6 @@ export function getMysteryDoorNeighborKeys(tiles: Record<TileKey, Tile>): TileKe
 export function getBanishableMonsterKeys(tiles: Record<TileKey, Tile>): TileKey[] {
   return (Object.keys(tiles) as TileKey[]).filter((k) => {
     const m = tiles[k].monster;
-    return Boolean(tiles[k].revealed && m && m.alive && !m.isBoss);
+    return Boolean(tiles[k].revealed && !tiles[k].loneTerminus && m && m.alive && !m.isBoss);
   });
 }

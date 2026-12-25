@@ -43,13 +43,15 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
       <div className="sheet-backdrop center">
         <div className="sheet modal-card">
           <div style={{ textAlign: 'center', marginBottom: 14 }}>
-            <div style={{ fontSize: 40, marginBottom: 4 }}>{isWin ? '🏆' : '💀'}</div>
-            <h2 className="sheet-title">{isWin ? 'Vault Wyrm Slain!' : 'Run Ended'}</h2>
+            <div style={{ fontSize: 38, marginBottom: 4 }}>{isWin ? '✦' : '◌'}</div>
+            <h2 className="sheet-title">
+              {isWin ? 'Horizon Breached!' : 'Signal Lost'}
+            </h2>
             <div className="sheet-subtitle">
               {isWin
-                ? `Cleared in ${score?.roomsVisited ?? 0}/${score?.totalRooms ?? 32} rooms`
-                : 'Classic permadeath — try a new map.'}{' '}
-              · Seed {state.seed}
+                ? `Jumped home via ${score?.roomsVisited ?? 0}/${score?.totalRooms ?? 46} stars`
+                : 'Hull breached — new galaxy awaits.'}{' '}
+              · {state.macroName} · Seed {state.seed}
             </div>
           </div>
 
@@ -57,30 +59,30 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             <div className="odds-card" style={{ marginBottom: 14 }}>
               {isWin && (
                 <div className="score-row">
-                  <span>Boss Slain</span>
+                  <span>Horizon Breached</span>
                   <strong>+{score.bossBonus}</strong>
                 </div>
               )}
               {isWin && (
                 <div className="score-row">
-                  <span>Unvisited Rooms ({skipped})</span>
+                  <span>Unvisited Stars ({skipped})</span>
                   <strong style={{ color: '#38bdf8' }}>+{score.unvisitedRoomBonus}</strong>
                 </div>
               )}
               <div className="score-row">
-                <span>Treasure Collected</span>
+                <span>Salvage Collected</span>
                 <strong>+{score.treasure}</strong>
               </div>
               <div className="score-row">
-                <span>Locked Chests ({state.stats.chestsOpened})</span>
+                <span>Xnyx Vaults ({state.stats.chestsOpened})</span>
                 <strong>+{score.chestBonus}</strong>
               </div>
               <div className="score-row">
-                <span>Unused Fountains</span>
+                <span>Unused Outposts</span>
                 <strong>+{score.unusedFountainBonus}</strong>
               </div>
               <div className="score-row">
-                <span>Remaining HP ({state.hp})</span>
+                <span>Remaining Hull ({state.hp})</span>
                 <strong>+{score.remainingHpBonus}</strong>
               </div>
               <div className="score-row total">
@@ -95,7 +97,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
               Menu
             </button>
             <button className="btn btn-primary" onClick={onPlayAgain}>
-              Play Again
+              Launch Again
             </button>
           </div>
         </div>
@@ -110,16 +112,21 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
     const tile = state.tiles[modal.tileKey];
     const book = tile?.book;
     if (!book || book.read) return null;
+    const isCombat = book.category === 'combat';
 
     return (
       <div className="sheet-backdrop" onClick={onDismiss}>
         <div className="sheet" onClick={(e) => e.stopPropagation()}>
           <div className="sheet-header">
             <div className="sheet-title-group">
-              <BookIcon unread={true} size={42} />
+              <BookIcon unread={true} category={book.category} size={42} />
               <div>
-                <h2 className="sheet-title">Book of Knowledge</h2>
-                <div className="sheet-subtitle">Choose 1 skill to shape your run</div>
+                <h2 className="sheet-title">
+                  First Ones&apos; Monolith · {isCombat ? 'Combat' : 'Support'}
+                </h2>
+                <div className="sheet-subtitle">
+                  The bad warp wrecked these systems. Revive 1:
+                </div>
               </div>
             </div>
             <button className="icon-btn" onClick={onDismiss} aria-label="Close">
@@ -149,14 +156,14 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
                   <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--gold-soft)' }}>
                     {def.name}
                   </div>
-                  <div style={{ fontSize: 13, color: '#e4ddd0', marginTop: 2 }}>{def.desc}</div>
+                  <div style={{ fontSize: 13, color: '#cbd5e1', marginTop: 2 }}>{def.desc}</div>
                 </div>
               </button>
             );
           })}
 
           <button className="btn btn-secondary btn-full" onClick={onDismiss}>
-            Read Later
+            Decide Later
           </button>
         </div>
       </div>
@@ -177,9 +184,11 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             <div className="sheet-title-group">
               <ChestIcon opened={false} size={42} />
               <div>
-                <h2 className="sheet-title">Locked Chest</h2>
+                <h2 className="sheet-title">Xnyx Supply Vault</h2>
                 <div className="sheet-subtitle">
-                  {canOpen ? 'Choose 1 reward (spends 1 Key)' : 'Requires 1 Key — defeat a Jailer'}
+                  {canOpen
+                    ? 'Choose 1 payload (spends 1 Cipher Key)'
+                    : 'Requires 1 Cipher Key — clear a Xnyx Warden'}
                 </div>
               </div>
             </div>
@@ -201,9 +210,9 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             />
             <div>
               <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--gold-soft)' }}>
-                Artifact: {trinket.name}
+                Prototype: {trinket.name}
               </div>
-              <div style={{ fontSize: 13, color: '#e4ddd0', marginTop: 2 }}>{trinket.desc}</div>
+              <div style={{ fontSize: 13, color: '#cbd5e1', marginTop: 2 }}>{trinket.desc}</div>
             </div>
           </button>
 
@@ -211,16 +220,14 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             <SwordIcon size={18} />
             <div>
               <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--text)' }}>
-                Gear & Treasure
+                Modules & Salvage
               </div>
-              <div style={{ fontSize: 13, color: '#e4ddd0', marginTop: 2 }}>
-                {chest.bundle.label}
-              </div>
+              <div style={{ fontSize: 13, color: '#cbd5e1', marginTop: 2 }}>{chest.bundle.label}</div>
             </div>
           </button>
 
           <button className="btn btn-secondary btn-full" onClick={onDismiss}>
-            Leave Closed
+            Close
           </button>
         </div>
       </div>
@@ -233,20 +240,29 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
     const salvageVal = getSalvageValue(state);
 
     return (
-      <div className="sheet-backdrop">
+      <div className="sheet-backdrop" onClick={onLeaveLoot}>
         <div className="sheet" onClick={(e) => e.stopPropagation()}>
           <div className="sheet-header">
-            <div>
-              <h2 className="sheet-title">Slots Full!</h2>
-              <div className="sheet-subtitle">
-                {pending.prompt}:{' '}
-                <strong style={{ color: 'var(--gold-soft)' }}>{describeLoot(pending.loot)}</strong>
+            <div className="sheet-title-group">
+              {isWeapon ? (
+                <SwordIcon size={24} />
+              ) : (
+                pending.loot.type === 'scroll' && (
+                  <ScrollIcon kind={pending.loot.scroll.kind} size={24} />
+                )
+              )}
+              <div>
+                <h2 className="sheet-title">{isWeapon ? 'Module Bays Full' : 'Consumable Bay Full'}</h2>
+                <div className="sheet-subtitle">{describeLoot(pending.loot)}</div>
               </div>
             </div>
+            <button className="icon-btn" onClick={onLeaveLoot} aria-label="Close">
+              ×
+            </button>
           </div>
 
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
-            Tap an equipped slot to swap it (the old item drops on the tile):
+            Tap an installed slot to swap it (old gear remains in orbit):
           </div>
 
           {isWeapon
@@ -280,7 +296,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
 
           <div className="btn-row">
             <button className="btn btn-secondary" onClick={onLeaveLoot}>
-              Leave on Floor
+              Leave Behind
             </button>
             <button className="btn btn-primary" onClick={onSalvageLoot}>
               Salvage +{salvageVal}◆
@@ -304,10 +320,10 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
           <div className="settings-row">
             <div>
               <div style={{ fontWeight: 800, fontSize: 13, color: 'var(--text)' }}>
-                Auto-upgrade weakest weapon
+                Auto-upgrade weakest module
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                Stronger weapons automatically replace your weakest slot (old weapon drops on floor).
+                Stronger modules automatically swap out your weakest bay (old module stays in system).
               </div>
             </div>
             <button
@@ -321,26 +337,26 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
           </div>
           <div className="rules-list">
             <div className="rules-item">
-              <strong>3 Regions:</strong> Follow the floors deeper from the <em>green valley</em> → <em>gray mountains</em> → <em>black lava cave</em>, where the Vault Wyrm waits.
+              <strong>Jumpgate Network (46 stars):</strong> Your hyperdrive is broken beyond repair. Ride First Ones&apos; jumpgates across <em>Outer Rim</em> → <em>Mid Rim</em> → <em>Galactic Core</em> past the Void Gaps.
             </div>
             <div className="rules-item">
-              <strong>Scout & Route:</strong> Entering a tile reveals connected neighbors. Room actions (books, fountains, chests, dropped loot) appear in a bar above your loadout so you can keep moving freely.
+              <strong>Xnyx Patrols vs. Cosmic Hazards:</strong> Solid threat rings are Xnyx ships (block passage until beaten). <em>Dashed</em> rings are Cosmic Hazards (Ion Storms, Radiation Belts) — losing deals 1 Hull, <em>but you still push through</em> with no salvage.
             </div>
             <div className="rules-item">
-              <strong>Books of Knowledge:</strong> Two tomes sit in the dungeon (one close, one mid-floor). Each offers 1 of 3 skills that shape your build.
+              <strong>First Ones&apos; Monoliths:</strong> Outer Rim revives 1 of 3 <em>Combat</em> subsystems; Mid Rim revives 1 of 3 <em>Support</em> subsystems.
             </div>
             <div className="rules-item">
-              <strong>Combat (2d6 + ATK):</strong> Threat colors show how tough a monster is (blue → green → yellow → orange → red). Beat its Strength to defeat it outright and drop loot. Stalemate = 0 dmg. Defeat = lose 1 HP (2 from Boss); monsters aren’t weakened between fights. 0 HP ends the run.
+              <strong>Wormholes (α & β):</strong> Two separate pairs (<code>α↔α</code> Outer↔Mid, <code>β↔β</code> Mid↔Core). Discovering one end reveals only its lone terminus beacon until you jump through.
             </div>
             <div className="rules-item">
-              <strong>Fountains & Portals:</strong> Fountains restore full HP <em>once</em> then dry up. Portals link progressively (<code>α</code> Valley ↔ <code>β</code> Mountains ↔ <code>γ</code> Lava)—discovering one side lets you warp straight through.
+              <strong>Sympathizer Outposts:</strong> One-use full Hull repair + Deflector Shield recharge.
             </div>
             <div className="rules-item">
-              <strong>Efficiency Bonus:</strong> Slay the Vault Wyrm (Str 16) to win. Every <em>unvisited</em> room awards <strong>+35</strong> bonus points—rewarding bold, lean routes!
+              <strong>Efficiency Bonus:</strong> Run past the <strong>Schwarzschild Harvester (16)</strong> into the Core Black Hole to escape. Every <em>unvisited</em> star awards <strong>+35</strong> bonus points!
             </div>
           </div>
           <button className="btn btn-primary btn-full" onClick={onDismiss}>
-            Got it
+            Copy that
           </button>
         </div>
       </div>

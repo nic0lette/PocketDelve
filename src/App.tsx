@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActionModals } from './components/ActionModals';
 import { CombatSheet } from './components/CombatSheet';
 import { DungeonBoard } from './components/DungeonBoard';
-import { HeroSelect } from './components/HeroSelect';
+import { HeroSelect, type SavedRunSummary } from './components/HeroSelect';
 import { LoadoutBar } from './components/LoadoutBar';
 import { RoomStrip } from './components/RoomStrip';
 import { TopBar } from './components/TopBar';
@@ -10,6 +10,7 @@ import {
   acceptCombatResult,
   cancelBanishMode,
   chooseBookSkill,
+  clearActiveRun,
   closeCombat,
   createInitialState,
   dismissModal,
@@ -17,7 +18,9 @@ import {
   drinkFountain,
   equipOrSwapLoot,
   executeBanish,
+  hailUsedOutpost,
   leaveLootOnFloor,
+  loadActiveRun,
   loadPersistedStats,
   moveToSafeTile,
   openBookModal,
@@ -31,6 +34,7 @@ import {
   rollCombat,
   salvageFloorLoot,
   salvageLoot,
+  saveActiveRun,
   setAutoUpgradeWeapons,
   startBanishMode,
   toggleBloodPact,
@@ -38,27 +42,82 @@ import {
   useMendScroll,
   warpThroughPortal,
 } from './game/engine';
-import {
-  DIR_OFFSET,
-  toTileKey,
-  type Direction,
-  type GameState,
-  type PersistedStats,
-} from './game/types';
+import type { GameState, PersistedStats } from './game/types';
+import { registerServiceWorker } from './pwa';
+
+function summarizeRun(run: GameState | null): SavedRunSummary | null {
+  if (!run || run.phase !== 'playing') return null;
+  const tiles = Object.values(run.tiles);
+  return {
+    seed: run.seed,
+    macroName: run.macroName,
+    visitedCount: tiles.filter((t) => t.visited).length,
+    totalCount: tiles.length,
+    hp: run.hp,
+    maxHp: run.maxHp,
+  };
+}
 
 export const App: React.FC = () => {
   const [persisted, setPersisted] = useState<PersistedStats>(() => loadPersistedStats());
-  const [state, setState] = useState<GameState | null>(null);
+  const [state, setState] = useState<GameState | null>(() => loadActiveRun());
+  const [savedSummary, setSavedSummary] = useState<SavedRunSummary | null>(() =>
+    summarizeRun(loadActiveRun())
+  );
+  const [updateHandler, setUpdateHandler] = useState<(() => void) | null>(null);
   const [shaking, setShaking] = useState(false);
+
+  const stateRef = useRef<GameState | null>(state);
   const recordedSeedRef = useRef<number | null>(null);
   const lastShakeLossRef = useRef<number>(0);
   const shakeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   useEffect(() => {
     return () => {
       if (shakeTimerRef.current !== null) {
         window.clearTimeout(shakeTimerRef.current);
       }
+    };
+  }, []);
+
+  // Register offline-first Service Worker (production / HTTPS / localhost)
+  useEffect(() => {
+    return registerServiceWorker((applyUpdate) => {
+      setUpdateHandler(() => applyUpdate);
+    });
+  }, []);
+
+  // Auto-save active run to localStorage on every change
+  useEffect(() => {
+    if (!state) return;
+    if (state.phase === 'playing') {
+      saveActiveRun(state);
+    } else {
+      clearActiveRun();
+      setSavedSummary(null);
+    }
+  }, [state]);
+
+  // Flush active run synchronously right before mobile tab suspension
+  useEffect(() => {
+    const flush = () => {
+      const cur = stateRef.current;
+      if (cur && cur.phase === 'playing') {
+        saveActiveRun(cur);
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flush);
     };
   }, []);
 
@@ -113,35 +172,15 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [state?.toasts]);
 
-  // Optional desktop keyboard arrows/WASD for moving 1 tile
+  // Escape cancels Jammer mode or dismisses open non-combat modal
   useEffect(() => {
-    if (!state || state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return;
+    if (!state) return;
     const onKey = (e: KeyboardEvent) => {
-      const map: Record<string, Direction> = {
-        ArrowUp: 'N',
-        w: 'N',
-        W: 'N',
-        ArrowRight: 'E',
-        d: 'E',
-        D: 'E',
-        ArrowDown: 'S',
-        s: 'S',
-        S: 'S',
-        ArrowLeft: 'W',
-        a: 'W',
-        A: 'W',
-      };
-      const dir = map[e.key];
-      if (!dir) return;
-      const cur = state.tiles[state.heroKey];
-      if (!cur || !cur.doors[dir]) return;
-      const targetKey = toTileKey(cur.x + DIR_OFFSET[dir].x, cur.y + DIR_OFFSET[dir].y);
-      const target = state.tiles[targetKey];
-      if (!target || !target.revealed) return;
-      if (target.monster?.alive) {
-        setState((prev) => (prev ? openCombat(prev, targetKey) : prev));
-      } else {
-        setState((prev) => (prev ? moveToSafeTile(prev, targetKey) : prev));
+      if (e.key !== 'Escape') return;
+      if (state.banishMode) {
+        setState((prev) => (prev ? cancelBanishMode(prev) : prev));
+      } else if (state.modal.type !== 'none') {
+        setState((prev) => (prev ? dismissModal(prev) : prev));
       }
     };
     window.addEventListener('keydown', onKey);
@@ -152,13 +191,61 @@ export const App: React.FC = () => {
     recordedSeedRef.current = null;
     lastShakeLossRef.current = 0;
     setShaking(false);
-    setState(createInitialState(seed));
+    const fresh = createInitialState(seed);
+    saveActiveRun(fresh);
+    setSavedSummary(summarizeRun(fresh));
+    setState(fresh);
   };
+
+  const returnToMenu = () => {
+    const cur = stateRef.current;
+    if (cur && cur.phase === 'playing') {
+      saveActiveRun(cur);
+      setSavedSummary(summarizeRun(cur));
+    } else {
+      clearActiveRun();
+      setSavedSummary(null);
+    }
+    setState(null);
+  };
+
+  const resumeSavedRun = () => {
+    const loaded = loadActiveRun();
+    if (loaded) {
+      setState(loaded);
+    } else {
+      setSavedSummary(null);
+    }
+  };
+
+  const updateBanner = updateHandler ? (
+    <div className="update-banner" role="status" aria-live="polite">
+      <span>Update available</span>
+      <div className="update-banner-actions">
+        <button className="update-banner-btn" onClick={updateHandler}>
+          Reload
+        </button>
+        <button
+          className="update-banner-close"
+          onClick={() => setUpdateHandler(null)}
+          aria-label="Dismiss update notification"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  ) : null;
 
   if (!state) {
     return (
       <div className="app-shell">
-        <HeroSelect stats={persisted} onStart={startRun} />
+        {updateBanner}
+        <HeroSelect
+          stats={persisted}
+          savedRun={savedSummary}
+          onResume={resumeSavedRun}
+          onStart={startRun}
+        />
       </div>
     );
   }
@@ -168,8 +255,10 @@ export const App: React.FC = () => {
       <TopBar
         state={state}
         onOpenRules={() => setState((prev) => (prev ? openRulesModal(prev) : prev))}
-        onRestart={() => setState(null)}
+        onRestart={returnToMenu}
       />
+
+      {updateBanner}
 
       <DungeonBoard
         state={state}
@@ -195,9 +284,12 @@ export const App: React.FC = () => {
       <RoomStrip
         state={state}
         onDrinkFountain={() => setState((prev) => (prev ? drinkFountain(prev) : prev))}
+        onHailOutpost={() => setState((prev) => (prev ? hailUsedOutpost(prev) : prev))}
         onOpenChest={() => setState((prev) => (prev ? openChestModal(prev) : prev))}
         onOpenBook={() => setState((prev) => (prev ? openBookModal(prev) : prev))}
-        onWarpPortal={(destKey) => setState((prev) => (prev ? warpThroughPortal(prev, destKey) : prev))}
+        onWarpPortal={(destKey) =>
+          setState((prev) => (prev ? warpThroughPortal(prev, destKey) : prev))
+        }
         onTakeFloorLoot={(tileKey, idx) =>
           setState((prev) => (prev ? pickUpFloorLoot(prev, tileKey, idx) : prev))
         }
@@ -224,7 +316,9 @@ export const App: React.FC = () => {
 
       <ActionModals
         state={state}
-        onChestChoice={(choice) => setState((prev) => (prev ? openChestChoice(prev, choice) : prev))}
+        onChestChoice={(choice) =>
+          setState((prev) => (prev ? openChestChoice(prev, choice) : prev))
+        }
         onChooseBookSkill={(skillId) =>
           setState((prev) => (prev ? chooseBookSkill(prev, skillId) : prev))
         }
@@ -232,11 +326,13 @@ export const App: React.FC = () => {
         onSalvageLoot={() => setState((prev) => (prev ? salvageLoot(prev) : prev))}
         onLeaveLoot={() => setState((prev) => (prev ? leaveLootOnFloor(prev) : prev))}
         onToggleAutoUpgrade={() =>
-          setState((prev) => (prev ? setAutoUpgradeWeapons(prev, !prev.autoUpgradeWeapons) : prev))
+          setState((prev) =>
+            prev ? setAutoUpgradeWeapons(prev, !prev.autoUpgradeWeapons) : prev
+          )
         }
         onDismiss={() => setState((prev) => (prev ? dismissModal(prev) : prev))}
         onPlayAgain={() => startRun()}
-        onMenu={() => setState(null)}
+        onMenu={returnToMenu}
       />
     </div>
   );

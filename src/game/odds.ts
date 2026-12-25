@@ -25,7 +25,6 @@ export interface CombatOddsParams {
   trinkets: readonly TrinketId[];
   bloodPact: boolean;
   secondWindUsed?: boolean;
-  relentlessUsed?: boolean;
 }
 
 export function getWeaponsAtk(weapons: readonly Weapon[]): number {
@@ -177,8 +176,7 @@ export function calculateCombatOdds(params: CombatOddsParams): CombatOdds {
   const secondWindAvailable = params.skills.includes('second_wind') && !params.secondWindUsed;
   const charmRerolls = params.selectedScrolls.filter((s) => s.kind === 'charm').length;
   const generalRerolls = (secondWindAvailable ? 1 : 0) + charmRerolls;
-  const tieRerollAvailable =
-    params.skills.includes('stalemate_strike') && !params.relentlessUsed && !hasLoadedDie;
+  const tieRerollAvailable = false;
 
   const [winProb, tieProb, loseProb] = evalRerolls(
     pWin1,

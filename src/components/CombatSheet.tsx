@@ -10,7 +10,7 @@ interface CombatSheetProps {
   onToggleScroll: (scrollId: string) => void;
   onToggleBloodPact: () => void;
   onRoll: () => void;
-  onReroll: (source: 'second_wind' | 'charm' | 'relentless') => void;
+  onReroll: (source: 'second_wind' | 'charm') => void;
   onAcceptResult: () => void;
   onClose: () => void;
 }
@@ -44,8 +44,7 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
   );
 
   const selectedScrolls = useMemo(
-    () =>
-      combat ? state.scrolls.filter((s) => combat.selectedScrollIds.includes(s.id)) : [],
+    () => (combat ? state.scrolls.filter((s) => combat.selectedScrollIds.includes(s.id)) : []),
     [combat, state.scrolls]
   );
 
@@ -59,7 +58,6 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
       trinkets: state.trinkets,
       bloodPact: combat.bloodPact,
       secondWindUsed: combat.secondWindUsed,
-      relentlessUsed: combat.relentlessUsed,
     });
   }, [monster, combat, state.weapons, selectedScrolls, state.skills, state.trinkets]);
 
@@ -67,6 +65,7 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
 
   const threat = getThreatTier(odds.winPct);
   const hasBloodPact = state.skills.includes('blood_pact');
+  const hasHazardShield = state.skills.includes('hazard_shielding');
   const hasActiveReroll =
     (state.skills.includes('second_wind') && !combat.secondWindUsed) ||
     selectedScrolls.some((s) => s.kind === 'charm');
@@ -79,7 +78,7 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
     }, 340);
   };
 
-  const triggerReroll = (source: 'second_wind' | 'charm' | 'relentless') => {
+  const triggerReroll = (source: 'second_wind' | 'charm') => {
     setRollingAnim(true);
     window.setTimeout(() => {
       setRollingAnim(false);
@@ -89,15 +88,16 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
 
   const canSecondWind =
     state.skills.includes('second_wind') && !combat.secondWindUsed && combat.outcome !== 'win';
-  const canRelentless =
-    state.skills.includes('stalemate_strike') && !combat.relentlessUsed && combat.outcome === 'tie';
   const availableCharm =
     combat.outcome !== 'win' &&
     combat.selectedScrollIds.some((id) => state.scrolls.find((s) => s.id === id)?.kind === 'charm');
 
-  const displayDice: [number, number] = rollingAnim
-    ? animDice
-    : combat.dice ?? [1, 1];
+  const displayDice: [number, number] = rollingAnim ? animDice : combat.dice ?? [1, 1];
+  const typeBadge = monster.isBoss
+    ? 'Core Megastructure'
+    : monster.isHazard
+      ? 'Cosmic Hazard'
+      : 'Xnyx Patrol';
 
   return (
     <div
@@ -111,12 +111,10 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
           <div className="sheet-title-group">
             <MonsterIcon kind={monster.kind} size={46} />
             <div>
-              <h2 className="sheet-title">
-                {monster.name} {monster.isBoss ? '👑' : ''}
-              </h2>
+              <h2 className="sheet-title">{monster.name}</h2>
               <div className="sheet-subtitle">
-                Strength {monster.strength}
-                {monster.damage > 1 ? ` · ${monster.damage} DMG` : ''}
+                {typeBadge} · Strength {monster.strength}
+                {monster.damage > 1 ? ` · ${monster.damage} Hull DMG` : ''}
               </div>
             </div>
           </div>
@@ -126,6 +124,25 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
             </button>
           )}
         </div>
+
+        {/* Hazard brute-force hint */}
+        {combat.phase === 'preview' && monster.isHazard && (
+          <div
+            style={{
+              fontSize: 12,
+              color: hasHazardShield ? '#7dd3fc' : 'var(--text-muted)',
+              background: 'rgba(56,189,248,0.08)',
+              border: '1px solid rgba(56,189,248,0.22)',
+              borderRadius: 10,
+              padding: '7px 10px',
+              marginBottom: 10,
+            }}
+          >
+            {hasHazardShield
+              ? 'Hazard Shielding online: on Loss, push through with 0 Hull damage (no salvage).'
+              : 'On Loss: take 1 Hull, but still push through into the system (no salvage).'}
+          </div>
+        )}
 
         {/* Compact Color-Coded Threat Row */}
         {combat.phase === 'preview' && (
@@ -145,13 +162,13 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
               {threat.label}
             </span>
             <div className="threat-meta">
-              <span className="atk-chip">ATK +{odds.totalBonus}</span>
+              <span className="atk-chip">PWR +{odds.totalBonus}</span>
               {hasActiveReroll && <span className="reroll-chip">+Reroll</span>}
             </div>
           </div>
         )}
 
-        {/* Scroll & Skill Toggles */}
+        {/* Consumable & Subsystem Toggles */}
         {combat.phase === 'preview' && (combatScrolls.length > 0 || hasBloodPact) && (
           <div className="toggles-list">
             {hasBloodPact && (
@@ -160,7 +177,7 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
                 disabled={!combat.bloodPact && state.hp <= 1}
                 onClick={onToggleBloodPact}
               >
-                <span>Blood Pact: −1 HP → +3 ATK</span>
+                <span>Reactor Bleed: −1 Hull → +3 PWR</span>
               </button>
             )}
             {combatScrolls.map((s) => {
@@ -197,8 +214,8 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
                 </span>
                 <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   vs Strength {monster.strength}
-                  {combat.doublesBonus > 0 ? ' · Doubles!' : ''}
-                  {combat.sixesBonus > 0 ? ' · Keen Eye!' : ''}
+                  {combat.doublesBonus > 0 ? ' · Twin-Linked!' : ''}
+                  {combat.sixesBonus > 0 ? ' · Targeting Matrix!' : ''}
                 </span>
               </div>
             )}
@@ -213,79 +230,87 @@ export const CombatSheet: React.FC<CombatSheetProps> = ({
               Reroll both dice?
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {canRelentless && (
-                <button className="btn btn-primary btn-full" onClick={() => triggerReroll('relentless')}>
-                  Relentless — Reroll Stalemate
-                </button>
-              )}
               {canSecondWind && (
-                <button className="btn btn-primary btn-full" onClick={() => triggerReroll('second_wind')}>
-                  Second Wind — Reroll Both Dice
+                <button
+                  className="btn btn-primary btn-full"
+                  onClick={() => triggerReroll('second_wind')}
+                >
+                  Emergency Reroute — Reroll Both Dice
                 </button>
               )}
               {availableCharm && (
                 <button className="btn btn-primary btn-full" onClick={() => triggerReroll('charm')}>
-                  Use Lucky Charm — Reroll Both Dice
+                  Use Probability Core — Reroll Both Dice
                 </button>
               )}
               <button className="btn btn-secondary btn-full" onClick={onAcceptResult}>
-                Keep Result ({combat.outcome === 'tie' ? 'No Damage' : `Take ${monster.damage} HP`})
+                Keep Result (
+                {combat.outcome === 'tie'
+                  ? 'No Damage'
+                  : monster.isHazard && hasHazardShield
+                    ? '0 Hull, Push Through'
+                    : monster.isHazard
+                      ? `−${monster.damage} Hull, Push Through`
+                      : `Take ${monster.damage} Hull`}
+                )
               </button>
             </div>
           </>
         )}
 
-        {!rollingAnim && combat.phase === 'resolved' && (() => {
-          const lootAction =
-            combat.outcome === 'win' && !monster.isBoss
-              ? willAutoTakeLoot(state, monster.loot)
-              : null;
-          const healTag = combat.healedAmount ? ` (+${combat.healedAmount} HP)` : '';
-          const bannerText =
-            combat.outcome === 'win'
-              ? monster.isBoss
-                ? 'Victory!'
-                : lootAction === 'drop'
-                  ? `Victory!${healTag} · Dropped ${describeLoot(monster.loot)}`
-                  : `Victory!${healTag}`
-              : combat.outcome === 'blocked'
-                ? 'Blocked! (Iron Buckler)'
-                : combat.outcome === 'tie'
-                  ? 'Stalemate'
-                  : 'Defeat';
-          const buttonText =
-            combat.outcome === 'win'
-              ? monster.isBoss
-                ? 'See Score'
-                : lootAction === 'upgrade' && monster.loot.type === 'weapon'
-                  ? `Equip ${monster.loot.weapon.name} (+${monster.loot.weapon.atk})`
-                  : lootAction === 'take'
-                    ? `Take ${describeLoot(monster.loot)}`
-                    : 'Continue'
-              : 'Continue';
+        {!rollingAnim &&
+          combat.phase === 'resolved' &&
+          (() => {
+            const lootAction =
+              combat.outcome === 'win' && !monster.isBoss
+                ? willAutoTakeLoot(state, monster.loot)
+                : null;
+            const healTag = combat.healedAmount ? ` (+${combat.healedAmount} Hull)` : '';
+            const bannerText =
+              combat.outcome === 'win'
+                ? monster.isBoss
+                  ? 'Horizon Breached!'
+                  : lootAction === 'drop'
+                    ? `Cleared!${healTag} · Dropped ${describeLoot(monster.loot)}`
+                    : `Cleared!${healTag}`
+                : combat.pushedThrough
+                  ? combat.note ?? 'Pushed through! (No salvage)'
+                  : combat.outcome === 'blocked'
+                    ? 'Blocked! (Deflector Shield)'
+                    : combat.outcome === 'tie'
+                      ? 'Stalemate'
+                      : 'Hull Breach!';
+            const buttonText =
+              combat.outcome === 'win'
+                ? monster.isBoss
+                  ? 'See Score'
+                  : lootAction === 'upgrade' && monster.loot.type === 'weapon'
+                    ? `Equip ${monster.loot.weapon.name} (+${monster.loot.weapon.atk})`
+                    : lootAction === 'take'
+                      ? `Take ${describeLoot(monster.loot)}`
+                      : 'Continue'
+                : 'Continue';
 
-          return (
-            <>
-              <div className={`outcome-banner ${combat.outcome ?? 'tie'}`}>
-                {bannerText}
-              </div>
-              <button className="btn btn-primary btn-full" onClick={onClose}>
-                {buttonText}
-              </button>
-            </>
-          );
-        })()}
+            return (
+              <>
+                <div className={`outcome-banner ${combat.outcome ?? 'tie'}`}>{bannerText}</div>
+                <button className="btn btn-primary btn-full" onClick={onClose}>
+                  {buttonText}
+                </button>
+              </>
+            );
+          })()}
 
         {combat.phase === 'preview' && !rollingAnim && (
           <div className="btn-row">
             <button className="btn btn-secondary" onClick={onClose}>
-              Step Back
+              Hold Course
             </button>
             <button
               className={`btn ${monster.isBoss ? 'btn-danger' : 'btn-primary'}`}
               onClick={triggerRoll}
             >
-              Roll 2d6
+              {monster.isBoss ? 'Run the Gauntlet' : 'Roll 2d6'}
             </button>
           </div>
         )}

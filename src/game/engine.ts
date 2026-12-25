@@ -16,9 +16,9 @@ import { generateDungeon } from './generator';
 import {
   computeRevealedTiles,
   getBanishableMonsterKeys,
-  getProgressivePortalTargets,
   getReachableMap,
   getSightDepth,
+  getWormholeTarget,
 } from './movement';
 import { calculateBaseBonus } from './odds';
 import { randomSeed, type Rng } from './rng';
@@ -39,13 +39,14 @@ import {
   type ZoneId,
 } from './types';
 
-const STATS_STORAGE_KEY = 'pocket_delve_stats_v2';
-const SETTINGS_STORAGE_KEY = 'pocket_delve_settings_v1';
+const STATS_STORAGE_KEY = 'horizon_run_stats_v1';
+const SETTINGS_STORAGE_KEY = 'horizon_run_settings_v1';
+const ACTIVE_RUN_STORAGE_KEY = 'horizon_run_active_v1';
 
 const ZONE_NAMES: Record<ZoneId, string> = {
-  valley: 'Valley',
-  mountains: 'Mountains',
-  lava: 'Lava',
+  outer: 'Outer Rim',
+  mid: 'Mid Rim',
+  core: 'Galactic Core',
 };
 
 export function defaultSettings(): GameSettings {
@@ -167,6 +168,78 @@ export function recordRunResult(
   return next;
 }
 
+export function clearActiveRun(): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+export function saveActiveRun(state: GameState): void {
+  if (state.phase !== 'playing') {
+    clearActiveRun();
+    return;
+  }
+  try {
+    if (typeof window === 'undefined') return;
+    const sanitized: GameState = {
+      ...state,
+      toasts: [],
+      banishMode: false,
+      combat: state.combat
+        ? {
+            ...state.combat,
+            phase: state.combat.phase === 'rolling' ? 'preview' : state.combat.phase,
+          }
+        : null,
+    };
+    window.localStorage.setItem(ACTIVE_RUN_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+export function loadActiveRun(): GameState | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(ACTIVE_RUN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GameState> | null;
+    if (
+      !parsed ||
+      parsed.phase !== 'playing' ||
+      typeof parsed.seed !== 'number' ||
+      !parsed.tiles ||
+      typeof parsed.tiles !== 'object' ||
+      typeof parsed.heroKey !== 'string' ||
+      typeof parsed.bossKey !== 'string' ||
+      !(parsed.heroKey in parsed.tiles) ||
+      !(parsed.bossKey in parsed.tiles) ||
+      !Array.isArray(parsed.weapons) ||
+      !Array.isArray(parsed.scrolls) ||
+      !Array.isArray(parsed.skills)
+    ) {
+      return null;
+    }
+    const full = parsed as GameState;
+    return {
+      ...full,
+      toasts: [],
+      banishMode: false,
+      combat: full.combat
+        ? {
+            ...full.combat,
+            phase: full.combat.phase === 'rolling' ? 'preview' : full.combat.phase,
+          }
+        : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function addToast(state: GameState, text: string, tone: 'info' | 'good' | 'warn' | 'bad' = 'info'): GameState {
   const toast = { id: state.nextToastId, text, tone };
   return {
@@ -207,8 +280,20 @@ function revealAround(tiles: Record<TileKey, Tile>, originKey: TileKey, sightDep
   const updated = cloneTiles(tiles);
   const revealedKeys = computeRevealedTiles(updated, originKey, sightDepth);
   for (const k of revealedKeys) {
-    if (updated[k]) {
-      updated[k].revealed = true;
+    const t = updated[k];
+    if (!t) continue;
+    t.revealed = true;
+    t.loneTerminus = false;
+    // Lone-terminus rule: discovering a wormhole gate reveals ONLY the isolated terminus star
+    // on the other side (no outgoing jumpgates or neighbors until the player actually jumps through).
+    if (t.portal) {
+      const twin = updated[t.portal.targetKey];
+      if (twin && !twin.revealed) {
+        twin.revealed = true;
+        if (!twin.visited) {
+          twin.loneTerminus = true;
+        }
+      }
     }
   }
   return updated;
@@ -219,13 +304,14 @@ export function createInitialState(seed?: number, settings?: Partial<GameSetting
   const resolvedSettings = {
     autoUpgradeWeapons: settings?.autoUpgradeWeapons ?? loadSettings().autoUpgradeWeapons,
   };
-  const { tiles: generatedTiles, bossKey } = generateDungeon(actualSeed);
+  const { tiles: generatedTiles, bossKey, macroName } = generateDungeon(actualSeed);
   const heroKey = toTileKey(0, 0);
   const revealedTiles = revealAround(generatedTiles, heroKey, 1);
 
   return {
     phase: 'playing',
     seed: actualSeed,
+    macroName,
     hp: 5,
     maxHp: 5,
     weapons: [],
@@ -309,6 +395,7 @@ function landOnTile(
   const tile = tiles[targetKey];
   tile.visited = true;
   tile.revealed = true;
+  tile.loneTerminus = false;
 
   let next: GameState = {
     ...state,
@@ -322,11 +409,15 @@ function landOnTile(
     updatedTiles[targetKey].portal!.activated = true;
     next = { ...next, tiles: updatedTiles };
     if (!options?.suppressPortalToast) {
-      const targets = getProgressivePortalTargets(updatedTiles, targetKey);
-      if (targets.some((t) => !t.revealed)) {
-        next = addToast(next, `Portal ${tile.portal.label} lit! Use the bar below to warp through.`, 'info');
+      const target = getWormholeTarget(updatedTiles, targetKey);
+      if (target && !target.activated) {
+        next = addToast(
+          next,
+          `Wormhole ${tile.portal.label} active — terminus beacon locked in ${ZONE_NAMES[target.zone]}.`,
+          'info'
+        );
       } else {
-        next = addToast(next, `Portal ${tile.portal.label} linked! Tap any lit portal to warp.`, 'info');
+        next = addToast(next, `Wormhole ${tile.portal.label} linked!`, 'info');
       }
     }
   }
@@ -339,13 +430,11 @@ export function warpThroughPortal(state: GameState, destinationKey: TileKey): Ga
   const curTile = state.tiles[state.heroKey];
   if (!curTile?.portal) return state;
 
-  const dest = getProgressivePortalTargets(state.tiles, state.heroKey).find(
-    (t) => t.key === destinationKey
-  );
-  if (!dest) return state;
+  const dest = getWormholeTarget(state.tiles, state.heroKey);
+  if (!dest || dest.key !== destinationKey) return state;
 
-  const wasUnrevealed = !dest.revealed;
-  const fromLabel = curTile.portal.label;
+  const wasUnvisited = !dest.activated;
+  const label = curTile.portal.label;
 
   let baseState: GameState = { ...state, banishMode: false };
   if (!curTile.portal.activated) {
@@ -355,10 +444,10 @@ export function warpThroughPortal(state: GameState, destinationKey: TileKey): Ga
   }
 
   let next = landOnTile(baseState, destinationKey, { suppressPortalToast: true });
-  if (wasUnrevealed) {
-    next = addToast(next, `Warped ${fromLabel} → ${dest.label} (${ZONE_NAMES[dest.zone]})!`, 'good');
+  if (wasUnvisited) {
+    next = addToast(next, `Warped through Wormhole ${label} → ${ZONE_NAMES[dest.zone]}!`, 'good');
   } else {
-    next = addToast(next, `Warped to Portal ${dest.label} (${ZONE_NAMES[dest.zone]}).`, 'info');
+    next = addToast(next, `Warped to ${ZONE_NAMES[dest.zone]} (Wormhole ${label}).`, 'info');
   }
   return next;
 }
@@ -379,7 +468,7 @@ export function startBanishMode(state: GameState): GameState {
   const hasBanish = state.scrolls.some((s) => s.kind === 'banish');
   if (!hasBanish) return state;
   if (getBanishableMonsterKeys(state.tiles).length === 0) {
-    return addToast(state, 'No non-boss monsters revealed to banish.', 'warn');
+    return addToast(state, 'No non-boss threats scanned to jam.', 'warn');
   }
   return { ...state, banishMode: true };
 }
@@ -392,9 +481,9 @@ export function cancelBanishMode(state: GameState): GameState {
 export function executeBanish(state: GameState, targetKey: TileKey): GameState {
   if (!state.banishMode) return state;
   const target = state.tiles[targetKey];
-  if (!target || !target.revealed || !target.monster?.alive) return state;
+  if (!target || !target.revealed || target.loneTerminus || !target.monster?.alive) return state;
   if (target.monster.isBoss) {
-    return addToast(state, 'The Vault Wyrm resists Banish!', 'warn');
+    return addToast(state, 'The Schwarzschild Harvester ignores Subspace Jammer!', 'warn');
   }
   const idx = state.scrolls.findIndex((s) => s.kind === 'banish');
   if (idx === -1) return { ...state, banishMode: false };
@@ -404,7 +493,7 @@ export function executeBanish(state: GameState, targetKey: TileKey): GameState {
   tiles[targetKey].monster!.alive = false;
   return addToast(
     { ...state, scrolls, tiles, banishMode: false },
-    `Banished ${target.monster.name}! (No loot)`,
+    `Dispersed ${target.monster.name}! (No salvage)`,
     'info'
   );
 }
@@ -414,16 +503,23 @@ export function useMendScroll(state: GameState): GameState {
   const idx = state.scrolls.findIndex((s) => s.kind === 'mend');
   if (idx === -1) return state;
   if (state.hp >= state.maxHp) {
-    return addToast({ ...state, banishMode: false }, 'Already at full HP.', 'warn');
+    return addToast({ ...state, banishMode: false }, 'Hull already at full integrity.', 'warn');
   }
   const scrolls = [...state.scrolls];
   scrolls.splice(idx, 1);
   const healed = Math.min(2, state.maxHp - state.hp);
   return addToast(
     { ...state, scrolls, hp: state.hp + healed, banishMode: false },
-    `Mend restored +${healed} HP.`,
+    `Nanite Patch repaired +${healed} Hull.`,
     'good'
   );
+}
+
+export function hailUsedOutpost(state: GameState): GameState {
+  if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
+  const tile = state.tiles[state.heroKey];
+  if (!tile?.fountain || tile.fountain.active) return state;
+  return addToast({ ...state, banishMode: false }, '...zzzkshhh...', 'info');
 }
 
 export function dismissModal(state: GameState): GameState {
@@ -461,8 +557,8 @@ export function drinkFountain(state: GameState): GameState {
     stats: { ...state.stats, fountainsUsed: state.stats.fountainsUsed + 1 },
   };
   const parts: string[] = [];
-  if (healed > 0) parts.push(`Restored +${healed} HP`);
-  if (needsBuckler) parts.push('Iron Buckler recharged!');
+  if (healed > 0) parts.push(`Hull repaired +${healed}`);
+  if (needsBuckler) parts.push('Deflector Shield recharged');
   next = addToast(next, parts.join(' • '), 'good');
   return next;
 }
@@ -524,7 +620,7 @@ export function chooseBookSkill(state: GameState, skillId: SkillId): GameState {
     next = { ...next, scrollSlots: updatedScrollSlots, scrolls, tiles: updatedTiles };
   }
 
-  return addToast(next, `Learned ${SKILL_DEFS[skillId].name}!`, 'good');
+  return addToast(next, `Online: ${SKILL_DEFS[skillId].name}`, 'good');
 }
 
 // ---------- Loot Collection ----------
@@ -538,7 +634,7 @@ function grantLootQueue(state: GameState, items: PendingLoot[]): GameState {
     if (loot.type === 'treasure') {
       next = { ...next, treasure: next.treasure + loot.amount };
       if (loot.amount > 0 && loot.amount < 500) {
-        next = addToast(next, `+${loot.amount}◆ Treasure`, 'good');
+        next = addToast(next, `+${loot.amount}◆ Salvage`, 'good');
       }
       continue;
     }
@@ -546,7 +642,7 @@ function grantLootQueue(state: GameState, items: PendingLoot[]): GameState {
     if (loot.type === 'key') {
       const bonus = loot.treasure ?? 0;
       next = { ...next, keys: next.keys + 1, treasure: next.treasure + bonus };
-      next = addToast(next, bonus ? `Got a Key + ${bonus}◆!` : 'Got a Dungeon Key!', 'good');
+      next = addToast(next, bonus ? `Cipher Key + ${bonus}◆!` : 'Got a Cipher Key!', 'good');
       continue;
     }
 
@@ -699,7 +795,7 @@ export function openChestChoice(state: GameState, choice: 'trinket' | 'bundle'):
   const tile = state.tiles[tileKey];
   if (!tile?.chest || tile.chest.opened) return { ...state, modal: { type: 'none' } };
   if (state.keys <= 0) {
-    return addToast(state, 'Need a Key! Defeat a Jailer first.', 'warn');
+    return addToast(state, 'Need a Cipher Key! Clear a Xnyx Warden first.', 'warn');
   }
 
   const chest = tile.chest;
@@ -793,10 +889,10 @@ export function openCombat(state: GameState, monsterKey: TileKey): GameState {
     doublesBonus: 0,
     sixesBonus: 0,
     secondWindUsed: false,
-    relentlessUsed: false,
     charmUsed: false,
     bloodPactPaid: false,
     outcome: null,
+    pushedThrough: false,
     damageTaken: 0,
     healedAmount: 0,
     rerollCount: 0,
@@ -914,7 +1010,6 @@ function evaluateRoll(
   sixesBonus: number;
   outcome: 'win' | 'tie' | 'lose';
   canSecondWind: boolean;
-  canRelentless: boolean;
   availableCharmId: string | null;
 } {
   const monster = state.tiles[combat.monsterKey].monster!;
@@ -931,8 +1026,6 @@ function evaluateRoll(
 
   const canSecondWind =
     state.skills.includes('second_wind') && !combat.secondWindUsed && outcome !== 'win';
-  const canRelentless =
-    state.skills.includes('stalemate_strike') && !combat.relentlessUsed && outcome === 'tie';
   const availableCharmId =
     outcome !== 'win'
       ? combat.selectedScrollIds.find((id) => {
@@ -941,7 +1034,7 @@ function evaluateRoll(
         }) ?? null
       : null;
 
-  return { total, doublesBonus, sixesBonus, outcome, canSecondWind, canRelentless, availableCharmId };
+  return { total, doublesBonus, sixesBonus, outcome, canSecondWind, availableCharmId };
 }
 
 export function rollCombat(state: GameState, rng?: Rng): GameState {
@@ -1006,7 +1099,7 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
   updatedCombat.sixesBonus = evalRes.sixesBonus;
   updatedCombat.outcome = evalRes.outcome;
 
-  if (evalRes.canSecondWind || evalRes.canRelentless || evalRes.availableCharmId) {
+  if (evalRes.canSecondWind || evalRes.availableCharmId) {
     return {
       ...next,
       combat: { ...updatedCombat, phase: 'await_reroll' },
@@ -1018,7 +1111,7 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
 
 export function rerollCombat(
   state: GameState,
-  source: 'second_wind' | 'charm' | 'relentless',
+  source: 'second_wind' | 'charm',
   rng?: Rng
 ): GameState {
   if (!state.combat || state.combat.phase !== 'await_reroll') return state;
@@ -1026,17 +1119,11 @@ export function rerollCombat(
   let scrolls = state.scrolls;
   let selectedScrollIds = combat.selectedScrollIds;
   let secondWindUsed = combat.secondWindUsed;
-  let relentlessUsed = combat.relentlessUsed;
   let charmUsed = combat.charmUsed;
 
   if (source === 'second_wind') {
     if (!state.skills.includes('second_wind') || secondWindUsed) return state;
     secondWindUsed = true;
-  } else if (source === 'relentless') {
-    if (!state.skills.includes('stalemate_strike') || relentlessUsed || combat.outcome !== 'tie') {
-      return state;
-    }
-    relentlessUsed = true;
   } else {
     const charmId = selectedScrollIds.find((id) => {
       const s = scrolls.find((item) => item.id === id);
@@ -1058,16 +1145,10 @@ export function rerollCombat(
     ...combat,
     selectedScrollIds,
     secondWindUsed,
-    relentlessUsed,
     charmUsed,
     dice,
     rerollCount: combat.rerollCount + 1,
-    note:
-      source === 'second_wind'
-        ? 'Second Wind reroll!'
-        : source === 'relentless'
-          ? 'Relentless reroll!'
-          : 'Lucky Charm reroll!',
+    note: source === 'second_wind' ? 'Emergency Reroute reroll!' : 'Probability Core reroll!',
   };
 
   const next: GameState = { ...state, scrolls, combat: updatedCombat };
@@ -1077,7 +1158,7 @@ export function rerollCombat(
   updatedCombat.sixesBonus = evalRes.sixesBonus;
   updatedCombat.outcome = evalRes.outcome;
 
-  if (evalRes.canSecondWind || evalRes.canRelentless || evalRes.availableCharmId) {
+  if (evalRes.canSecondWind || evalRes.availableCharmId) {
     return {
       ...next,
       combat: { ...updatedCombat, phase: 'await_reroll' },
@@ -1166,6 +1247,96 @@ export function resolveCombatOutcome(state: GameState): GameState {
     };
   }
 
+  // Cosmic Hazards are BRUTE-FORCEABLE on Loss: push into the system with no salvage!
+  if (monster.isHazard) {
+    const hasHazardShield = state.skills.includes('hazard_shielding');
+    if (hasHazardShield || state.bucklerReady) {
+      monster.alive = false;
+      mTile.visited = true;
+      mTile.revealed = true;
+      mTile.loneTerminus = false;
+      const revealedTiles = revealAround(tiles, combat.monsterKey, getSightDepth(state));
+      return {
+        ...state,
+        heroKey: combat.monsterKey,
+        tiles: revealedTiles,
+        bucklerReady: hasHazardShield ? state.bucklerReady : false,
+        stats: { ...state.stats, fightsLost: state.stats.fightsLost + 1 },
+        combat: {
+          ...combat,
+          phase: 'resolved',
+          rollTotal: total,
+          doublesBonus,
+          sixesBonus,
+          outcome: 'blocked',
+          pushedThrough: true,
+          damageTaken: 0,
+          healedAmount: 0,
+          note: hasHazardShield
+            ? 'Hazard Shielding — pushed through! (0 Hull, no salvage)'
+            : 'Deflector Shield — pushed through! (0 Hull, no salvage)',
+        },
+      };
+    }
+
+    const dmg = monster.damage;
+    const newHp = Math.max(0, state.hp - dmg);
+    if (newHp === 0) {
+      let defeatState: GameState = {
+        ...state,
+        hp: 0,
+        stats: {
+          ...state.stats,
+          fightsLost: state.stats.fightsLost + 1,
+          damageTaken: state.stats.damageTaken + dmg,
+        },
+        combat: {
+          ...combat,
+          phase: 'resolved',
+          rollTotal: total,
+          doublesBonus,
+          sixesBonus,
+          outcome: 'lose',
+          pushedThrough: false,
+          damageTaken: dmg,
+          healedAmount: 0,
+          note: null,
+        },
+      };
+      defeatState = { ...defeatState, phase: 'defeat', score: calculateScore(defeatState) };
+      return defeatState;
+    }
+
+    monster.alive = false;
+    mTile.visited = true;
+    mTile.revealed = true;
+    mTile.loneTerminus = false;
+    const revealedTiles = revealAround(tiles, combat.monsterKey, getSightDepth(state));
+    return {
+      ...state,
+      hp: newHp,
+      heroKey: combat.monsterKey,
+      tiles: revealedTiles,
+      stats: {
+        ...state.stats,
+        fightsLost: state.stats.fightsLost + 1,
+        damageTaken: state.stats.damageTaken + dmg,
+      },
+      combat: {
+        ...combat,
+        phase: 'resolved',
+        rollTotal: total,
+        doublesBonus,
+        sixesBonus,
+        outcome: 'lose',
+        pushedThrough: true,
+        damageTaken: dmg,
+        healedAmount: 0,
+        note: `Pushed through! (−${dmg} Hull, no salvage)`,
+      },
+    };
+  }
+
   if (state.bucklerReady) {
     return {
       ...state,
@@ -1180,7 +1351,7 @@ export function resolveCombatOutcome(state: GameState): GameState {
         outcome: 'blocked',
         damageTaken: 0,
         healedAmount: 0,
-        note: 'Blocked',
+        note: 'Blocked (Deflector Shield)',
       },
     };
   }
