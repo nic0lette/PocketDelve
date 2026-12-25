@@ -889,6 +889,108 @@ export const MonsterIcon: React.FC<{ kind: MonsterKind; size?: number }> = ({
   }
 };
 
+export function getXnyxShipSpec(kind: MonsterKind): XnyxShipSpec | null {
+  return XNYX_SHIP_SPECS.find((s) => s.kind === kind) ?? null;
+}
+
+export type HazardKind = 'spider' | 'mummy' | 'gravity_shear';
+
+export const HAZARD_MAP_SPECS: Record<HazardKind, { ringRadius: number }> = {
+  spider: { ringRadius: 11.5 },
+  mummy: { ringRadius: 12.5 },
+  gravity_shear: { ringRadius: 14 },
+};
+
+export const HazardArtwork: React.FC<{ kind: HazardKind }> = ({ kind }) => {
+  switch (kind) {
+    case 'spider': // Ion Storm lightning bolt
+      return (
+        <path
+          d="M 2.2 -7.2 L -4.2 0.8 H 0.4 L -1.8 7.2 L 4.6 -1.2 H 0 L 2.2 -7.2 Z"
+          fill="#7dd3fc"
+          stroke="#e0f2fe"
+          strokeWidth="0.7"
+          strokeLinejoin="round"
+        />
+      );
+    case 'mummy': // Radiation Belt trefoil
+      return (
+        <>
+          <circle r="2.6" fill="#fde68a" />
+          <path
+            d="M 0 -6.2 A 6.2 6.2 0 0 1 5.3 -3.1 M 6.2 0 A 6.2 6.2 0 0 1 3.1 5.3 M -6.2 0 A 6.2 6.2 0 0 1 -3.1 -5.3"
+            fill="none"
+            stroke="#fb923c"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </>
+      );
+    case 'gravity_shear': // Swirling Core Gravity Shear
+      return (
+        <>
+          <path
+            d="M 0 -7.6 C 4.2 -7, 6.6 -4, 6 -0.4 M 7.6 0 C 7 4.2, 4 6.6, 0.4 6 M 0 7.6 C -4.2 7, -6.6 4, -6 0.4 M -7.6 0 C -7 -4.2, -4 -6.6, -0.4 -6"
+            fill="none"
+            stroke="#f472b6"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+          <circle r="3.2" fill="#050810" stroke="#fbcfe8" strokeWidth="1.05" />
+        </>
+      );
+  }
+};
+
+export const MapDropBadge: React.FC<{
+  kind: 'module' | 'key' | 'consumable' | 'salvage' | 'boss';
+  x: number;
+  y: number;
+}> = ({ kind, x, y }) => {
+  switch (kind) {
+    case 'module':
+      return (
+        <g transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}>
+          <circle r="4.5" fill="#081421" stroke="#38bdf8" strokeWidth="1" />
+          <polygon points="0,-3 0.9,-0.9 3,0 0.9,0.9 0,3 -0.9,0.9 -3,0 -0.9,-0.9" fill="#7dd3fc" />
+        </g>
+      );
+    case 'key':
+      return (
+        <g transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}>
+          <circle r="4.7" fill="#1d1607" stroke="#facc15" strokeWidth="1.05" />
+          <circle cx="-1.3" cy="0" r="1.4" fill="none" stroke="#fde047" strokeWidth="0.9" />
+          <path d="M 0.2 0 H 2.8 M 2 0 V 1.5" stroke="#fde047" strokeWidth="0.9" strokeLinecap="round" />
+        </g>
+      );
+    case 'consumable':
+      return (
+        <g transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}>
+          <rect x="-4.6" y="-3.4" width="9.2" height="6.8" rx="2.1" fill="#190e26" stroke="#d8b4fe" strokeWidth="1" />
+          <polygon points="0,-2 2,0 0,2 -2,0" fill="#e9d5ff" />
+        </g>
+      );
+    case 'salvage':
+      return (
+        <g transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}>
+          <circle r="4.5" fill="#1c150c" stroke="#fbbf24" strokeWidth="1" />
+          <text y="2.2" textAnchor="middle" fill="#fde68a" fontSize="6" fontWeight="800">
+            ◆
+          </text>
+        </g>
+      );
+    case 'boss':
+      return (
+        <g transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}>
+          <circle r="5.1" fill="#1b0d12" stroke="#fde68a" strokeWidth="1.05" />
+          <text y="2.2" textAnchor="middle" fill="#fef08a" fontSize="6.4" fontWeight="800">
+            ✦
+          </text>
+        </g>
+      );
+  }
+};
+
 export const DieFace: React.FC<{ value: number; rolling?: boolean; size?: number }> = ({
   value,
   rolling,

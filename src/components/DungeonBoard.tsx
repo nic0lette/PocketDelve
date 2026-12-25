@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SCROLL_DEFS } from '../game/content';
+import { SCROLL_DEFS, describeLootCategory } from '../game/content';
 import { BLACK_HOLE_SIZE, HEX_R } from '../game/generator';
 import {
   getBanishableMonsterKeys,
@@ -18,6 +18,16 @@ import {
   type TileKey,
   type ZoneId,
 } from '../game/types';
+import {
+  HARVESTER_SPEC,
+  HAZARD_MAP_SPECS,
+  HarvesterArtwork,
+  HazardArtwork,
+  MapDropBadge,
+  XnyxShipArtwork,
+  getXnyxShipSpec,
+  type HazardKind,
+} from './Icons';
 
 interface DungeonBoardProps {
   state: GameState;
@@ -1177,7 +1187,16 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                 {/* Subspace Jammer highlight */}
                 {isBanishable && (
                   <circle
-                    r="18"
+                    r={Math.max(
+                      18,
+                      (hasThreat && t.monster
+                        ? t.monster.isBoss
+                          ? HARVESTER_SPEC.ringRadius
+                          : t.monster.isHazard
+                            ? (HAZARD_MAP_SPECS[t.monster.kind as HazardKind]?.ringRadius ?? 12.5)
+                            : (getXnyxShipSpec(t.monster.kind)?.ringRadius ?? 12.5)
+                        : 14) + 3.5
+                    )}
                     fill="rgba(192,132,252,0.16)"
                     stroke="#c084fc"
                     strokeWidth="2"
@@ -1205,126 +1224,65 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                 {/* Node art by role */}
                 {hasThreat && t.monster?.isBoss ? (
                   <>
-                    <circle r="21" fill={threat?.color ?? '#f43f5e'} opacity="0.16" />
-                    <polygon
-                      points="-17,-6 -13,-13 -10,-6"
-                      fill="#1f0b12"
-                      stroke="#fda4af"
-                      strokeWidth="1"
-                      opacity="0.9"
-                    />
-                    <polygon
-                      points="17,-6 13,-13 10,-6"
-                      fill="#1f0b12"
-                      stroke="#fda4af"
-                      strokeWidth="1"
-                      opacity="0.9"
-                    />
-                    <polygon
-                      points="-17,6 -13,13 -10,6"
-                      fill="#1f0b12"
-                      stroke="#fda4af"
-                      strokeWidth="1"
-                      opacity="0.9"
-                    />
-                    <polygon
-                      points="17,6 13,13 10,6"
-                      fill="#1f0b12"
-                      stroke="#fda4af"
-                      strokeWidth="1"
-                      opacity="0.9"
+                    <circle
+                      r={HARVESTER_SPEC.ringRadius + 3}
+                      fill={threat?.color ?? '#f43f5e'}
+                      opacity="0.16"
                     />
                     <circle
-                      r="14"
-                      fill="#020204"
+                      r={HARVESTER_SPEC.ringRadius}
+                      fill="#08030a"
                       stroke={threat?.color ?? '#f43f5e'}
-                      strokeWidth="2.5"
-                    />
-                    <circle
-                      r="16.5"
-                      fill="none"
-                      stroke="#fecdd3"
-                      strokeWidth="0.9"
-                      opacity="0.55"
-                    />
-                    <text
-                      x="0"
-                      y="4.5"
-                      textAnchor="middle"
-                      fill="#ffe4e6"
-                      fontSize="12.5"
-                      fontWeight="800"
-                    >
-                      16
-                    </text>
-                  </>
-                ) : hasThreat && t.monster?.isHazard ? (
-                  <>
-                    <circle r="14" fill={threat?.color ?? '#38bdf8'} opacity="0.14" />
-                    <circle
-                      r="12"
-                      fill="#11121c"
-                      stroke={threat?.color ?? '#38bdf8'}
-                      strokeWidth="2.2"
-                      strokeDasharray="5.5 2.5"
-                    />
-                    <path
-                      d="M -8 -10 Q 0 -16 8 -10"
-                      fill="none"
-                      stroke={threat?.color ?? '#38bdf8'}
-                      strokeWidth="1.4"
-                      opacity="0.85"
-                    />
-                    <text
-                      x="0"
-                      y="4.5"
-                      textAnchor="middle"
-                      fill="#f8fafc"
-                      fontSize="12"
-                      fontWeight="800"
-                    >
-                      {t.monster.strength}
-                    </text>
-                  </>
-                ) : hasThreat && t.monster ? (
-                  <>
-                    <circle r="13.5" fill={threat?.color ?? '#f87171'} opacity="0.16" />
-                    <circle
-                      r="12"
-                      fill="#0d1320"
-                      stroke={threat?.color ?? '#f87171'}
                       strokeWidth="2.1"
                     />
-                    <polygon
-                      points="0,-15.5 3.6,-12 0,-8.5 -3.6,-12"
-                      fill="#f87171"
-                      stroke="#050810"
-                      strokeWidth="0.8"
-                    />
-                    <text
-                      x="0"
-                      y="4.5"
-                      textAnchor="middle"
-                      fill="#f8fafc"
-                      fontSize="12"
-                      fontWeight="800"
-                    >
-                      {t.monster.strength}
-                    </text>
-                    {t.monster.kind === 'jailer' && (
-                      <>
-                        <circle
-                          cx="9.5"
-                          cy="9"
-                          r="4"
-                          fill="#facc15"
-                          stroke="#050810"
-                          strokeWidth="0.9"
-                        />
-                        <circle cx="9.5" cy="9" r="1.4" fill="#050810" />
-                      </>
-                    )}
+                    <g transform={`translate(0, -1.8) scale(${(HARVESTER_SPEC.mapSize / 58).toFixed(3)})`}>
+                      <HarvesterArtwork />
+                    </g>
+                    <MapDropBadge kind="boss" x={0} y={HARVESTER_SPEC.ringRadius - 0.5} />
                   </>
+                ) : hasThreat && t.monster?.isHazard ? (
+                  (() => {
+                    const hKind = t.monster.kind as HazardKind;
+                    const r = HAZARD_MAP_SPECS[hKind]?.ringRadius ?? 12.5;
+                    const dropKind = describeLootCategory(t.monster.loot, false).kind;
+                    return (
+                      <>
+                        <circle r={r + 2} fill={threat?.color ?? '#38bdf8'} opacity="0.14" />
+                        <circle
+                          r={r}
+                          fill="#11121c"
+                          stroke={threat?.color ?? '#38bdf8'}
+                          strokeWidth="2.1"
+                          strokeDasharray="5 2.5"
+                        />
+                        <g transform="translate(0, -2)">
+                          <HazardArtwork kind={hKind} />
+                        </g>
+                        <MapDropBadge kind={dropKind} x={0} y={r - 0.5} />
+                      </>
+                    );
+                  })()
+                ) : hasThreat && t.monster ? (
+                  (() => {
+                    const spec = getXnyxShipSpec(t.monster.kind);
+                    const r = spec?.ringRadius ?? 12;
+                    const dropKind = describeLootCategory(t.monster.loot, false).kind;
+                    return (
+                      <>
+                        <circle r={r + 2} fill={threat?.color ?? '#f87171'} opacity="0.16" />
+                        <circle
+                          r={r}
+                          fill="#0d1320"
+                          stroke={threat?.color ?? '#f87171'}
+                          strokeWidth="1.9"
+                        />
+                        <g transform={`translate(0, -2.2) scale(${((spec?.mapSize ?? 19) / 46).toFixed(3)})`}>
+                          {spec && <XnyxShipArtwork kind={spec.kind} />}
+                        </g>
+                        <MapDropBadge kind={dropKind} x={0} y={r - 0.5} />
+                      </>
+                    );
+                  })()
                 ) : t.kind === 'portal' && t.portal ? (
                   <>
                     <ellipse

@@ -5,6 +5,8 @@ import {
   HARVESTER_SPEC,
   HarvesterArtwork,
   HarvesterIcon,
+  HazardArtwork,
+  MapDropBadge,
   XNYX_HULL_PARAMS,
   XNYX_SHIP_SPECS,
   XnyxShipArtwork,
@@ -77,36 +79,6 @@ const PREVIEW_EDGES: Array<[string, string]> = [
   ['pathkeeper', 'ruins'],
   ['hazard', 'ruins'],
 ];
-
-const DropMicroBadge: React.FC<{ kind: 'module' | 'key' | 'consumable'; x: number; y: number }> = ({
-  kind,
-  x,
-  y,
-}) => {
-  if (kind === 'module') {
-    return (
-      <g transform={`translate(${x}, ${y})`}>
-        <circle r="4.6" fill="#081421" stroke="#38bdf8" strokeWidth="1" />
-        <polygon points="0,-3 0.9,-0.9 3,0 0.9,0.9 0,3 -0.9,0.9 -3,0 -0.9,-0.9" fill="#7dd3fc" />
-      </g>
-    );
-  }
-  if (kind === 'key') {
-    return (
-      <g transform={`translate(${x}, ${y})`}>
-        <circle r="4.8" fill="#1d1607" stroke="#facc15" strokeWidth="1.05" />
-        <circle cx="-1.3" cy="0" r="1.4" fill="none" stroke="#fde047" strokeWidth="0.9" />
-        <path d="M 0.2 0 H 2.8 M 2 0 V 1.5" stroke="#fde047" strokeWidth="0.9" strokeLinecap="round" />
-      </g>
-    );
-  }
-  return (
-    <g transform={`translate(${x}, ${y})`}>
-      <rect x="-4.8" y="-3.6" width="9.6" height="7.2" rx="2.2" fill="#190e26" stroke="#d8b4fe" strokeWidth="1" />
-      <polygon points="0,-2 2,0 0,2 -2,0" fill="#e9d5ff" />
-    </g>
-  );
-};
 
 export const ShipShowcase: React.FC<ShipShowcaseProps> = ({ onBack }) => {
   const [zoom, setZoom] = useState<(typeof ZOOM_LEVELS)[number]>(1);
@@ -496,16 +468,9 @@ export const ShipShowcase: React.FC<ShipShowcaseProps> = ({ onBack }) => {
                         strokeDasharray="5 2.5"
                       />
                       <g transform={`translate(0, ${shipY})`}>
-                        <circle r="3" fill="#fde68a" />
-                        <path
-                          d="M0 -6.5a6.5 6.5 0 015.6 3.2M6.5 0a6.5 6.5 0 01-3.2 5.6M-6.5 0a6.5 6.5 0 013.2-5.6"
-                          fill="none"
-                          stroke="#fb923c"
-                          strokeWidth="1.9"
-                          strokeLinecap="round"
-                        />
+                        <HazardArtwork kind="mummy" />
                       </g>
-                      <DropMicroBadge kind="consumable" x={dropX} y={dropY} />
+                      <MapDropBadge kind="consumable" x={dropX} y={dropY} />
                       {layoutMode === 'with_str' && (
                         <g transform="translate(10.5, -10.5)">
                           <circle r="5.2" fill="#050810" stroke={ringCol} strokeWidth="0.9" />
@@ -534,12 +499,7 @@ export const ShipShowcase: React.FC<ShipShowcaseProps> = ({ onBack }) => {
                       <g transform={`translate(0, ${shipY}) scale(${shipScale.toFixed(3)})`}>
                         <HarvesterArtwork rimColor={overrideColor} />
                       </g>
-                      <g transform={`translate(${dropX.toFixed(1)}, ${dropY.toFixed(1)})`}>
-                        <circle r="5.1" fill="#1b0d12" stroke="#fde68a" strokeWidth="1.05" />
-                        <text y="2.2" textAnchor="middle" fill="#fef08a" fontSize="6.4" fontWeight="800">
-                          ✦
-                        </text>
-                      </g>
+                      <MapDropBadge kind="boss" x={dropX} y={dropY} />
                       {layoutMode === 'with_str' && (
                         <g transform="translate(15.5, -15.5)">
                           <circle r="5.5" fill="#050810" stroke={ringCol} strokeWidth="0.95" />
@@ -602,7 +562,7 @@ export const ShipShowcase: React.FC<ShipShowcaseProps> = ({ onBack }) => {
                     <g transform={`translate(0, ${shipY}) scale(${shipScale.toFixed(3)})`}>
                       <XnyxShipArtwork kind={spec.kind} rimColor={overrideColor} />
                     </g>
-                    <DropMicroBadge kind={spec.dropKind} x={dropX} y={dropY} />
+                    <MapDropBadge kind={spec.dropKind} x={dropX} y={dropY} />
                     {layoutMode === 'with_str' && (
                       <g transform={`translate(${(spec.ringRadius * 0.78).toFixed(1)}, ${(-spec.ringRadius * 0.78).toFixed(1)})`}>
                         <circle r="5.2" fill="#050810" stroke={ringCol} strokeWidth="0.9" />
