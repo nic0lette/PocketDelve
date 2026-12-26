@@ -1,6 +1,7 @@
 import {
   BOSS_SCORE_BONUS,
   CHEST_SCORE_BONUS,
+  HARVESTER_STAGES,
   MERCHANT_SALVAGE_VALUE,
   REMAINING_HP_BONUS,
   SALVAGE_VALUE,
@@ -10,6 +11,11 @@ import {
   UNVISITED_ROOM_BONUS,
   UNUSED_FOUNTAIN_BONUS,
   describeLoot,
+  formatWeaponShort,
+  getEffectiveMonsterStrength,
+  getHarvesterStageStrength,
+  getShipDiceSpecs,
+  isTargetingMatrixHighFace,
   makeScroll,
 } from './content';
 import { generateDungeon } from './generator';
@@ -20,13 +26,18 @@ import {
   getSightDepth,
   getWormholeTarget,
 } from './movement';
-import { calculateBaseBonus } from './odds';
+import {
+  calculateBaseBonus,
+  chooseBestPrecisionDieIndex,
+  isEcmBlockedMonster,
+} from './odds';
 import { randomSeed, type Rng } from './rng';
 import {
   DIR_OFFSET,
   DIRECTIONS,
   toTileKey,
   type ActiveCombat,
+  type DiceMode,
   type GameSettings,
   type GameState,
   type LootDrop,
@@ -111,16 +122,17 @@ export function findWeakestWeaponIndex(weapons: readonly Weapon[]): number {
 }
 
 export function canAutoUpgradeWeapon(
-  state: Pick<GameState, 'weapons' | 'autoUpgradeWeapons'>,
+  state: Pick<GameState, 'weapons' | 'autoUpgradeWeapons' | 'diceMode'>,
   weapon: Weapon
 ): boolean {
+  if (state.diceMode === 'dice_bays') return false;
   if (!state.autoUpgradeWeapons || state.weapons.length < 2) return false;
   const weakIdx = findWeakestWeaponIndex(state.weapons);
   return weakIdx >= 0 && weapon.atk > state.weapons[weakIdx].atk;
 }
 
 export function willAutoTakeLoot(
-  state: Pick<GameState, 'weapons' | 'scrolls' | 'scrollSlots' | 'autoUpgradeWeapons'>,
+  state: Pick<GameState, 'weapons' | 'scrolls' | 'scrollSlots' | 'autoUpgradeWeapons' | 'diceMode'>,
   loot: LootDrop
 ): 'take' | 'upgrade' | 'drop' {
   if (loot.type === 'key' || loot.type === 'treasure') return 'take';
@@ -135,6 +147,61 @@ export function willAutoTakeLoot(
 
 export function getSalvageValue(state: Pick<GameState, 'trinkets'>): number {
   return state.trinkets.includes('merchant_charm') ? MERCHANT_SALVAGE_VALUE : SALVAGE_VALUE;
+}
+
+export function countSeveredTethers(tiles: Record<TileKey, Tile>): {
+  severed: number;
+  total: number;
+} {
+  let severed = 0;
+  let total = 0;
+  for (const k of Object.keys(tiles) as TileKey[]) {
+    const t = tiles[k];
+    if (t.tether) {
+      total += 1;
+      if (t.tether.severed) severed += 1;
+    }
+  }
+  return { severed, total };
+}
+
+export function syncHarvesterMonster(
+  tiles: Record<TileKey, Tile>,
+  bossKey: TileKey,
+  bossStage: 0 | 1 | 2,
+  resetTargetLock = false
+): void {
+  const boss = tiles[bossKey]?.monster;
+  if (!boss || !boss.isBoss) return;
+  const stageDef = HARVESTER_STAGES[bossStage];
+  const { severed } = countSeveredTethers(tiles);
+  boss.strength = getHarvesterStageStrength(bossStage, severed);
+  boss.damage = stageDef.damage;
+  boss.isHazard = stageDef.isHazard;
+  if (resetTargetLock) {
+    boss.targetLock = 0;
+  }
+}
+
+export function getLiveEfficiencyBonus(state: Pick<GameState, 'tiles'>): {
+  visited: number;
+  total: number;
+  unvisited: number;
+  bonus: number;
+} {
+  const keys = Object.keys(state.tiles) as TileKey[];
+  let visited = 0;
+  for (const k of keys) {
+    if (state.tiles[k].visited) visited += 1;
+  }
+  const total = keys.length;
+  const unvisited = Math.max(0, total - visited);
+  return {
+    visited,
+    total,
+    unvisited,
+    bonus: unvisited * UNVISITED_ROOM_BONUS,
+  };
 }
 
 export function defaultPersistedStats(): PersistedStats {
@@ -242,8 +309,13 @@ export function loadActiveRun(): GameState | null {
     }
     const full = parsed as GameState;
     const savedSettings = loadSettings();
+    const bossStage: 0 | 1 | 2 =
+      full.bossStage === 0 || full.bossStage === 1 || full.bossStage === 2 ? full.bossStage : 0;
+    const diceMode: DiceMode = full.diceMode === 'dice_bays' ? 'dice_bays' : 'classic';
     return {
       ...full,
+      diceMode,
+      bossStage,
       showExactOdds:
         typeof full.showExactOdds === 'boolean' ? full.showExactOdds : savedSettings.showExactOdds,
       visitedOrder: Array.isArray(full.visitedOrder) ? full.visitedOrder : [full.heroKey],
@@ -291,6 +363,7 @@ function cloneTiles(tiles: Record<TileKey, Tile>): Record<TileKey, Tile> {
       portal: t.portal ? { ...t.portal } : undefined,
       chest: t.chest ? { ...t.chest } : undefined,
       book: t.book ? { ...t.book, options: [...t.book.options] } : undefined,
+      tether: t.tether ? { ...t.tether } : undefined,
       floorLoot: [...t.floorLoot],
     };
   }
@@ -333,7 +406,11 @@ function revealAround(
   return updated;
 }
 
-export function createInitialState(seed?: number, settings?: Partial<GameSettings>): GameState {
+export function createInitialState(
+  seed?: number,
+  settings?: Partial<GameSettings>,
+  diceMode: DiceMode = 'classic'
+): GameState {
   const actualSeed = seed ?? randomSeed();
   const persisted = loadSettings();
   const resolvedSettings = {
@@ -341,6 +418,7 @@ export function createInitialState(seed?: number, settings?: Partial<GameSetting
     showExactOdds: settings?.showExactOdds ?? persisted.showExactOdds,
   };
   const { tiles: generatedTiles, bossKey, macroName } = generateDungeon(actualSeed);
+  syncHarvesterMonster(generatedTiles, bossKey, 0, true);
   const heroKey = toTileKey(0, 0);
   const revealedTiles = revealAround(generatedTiles, heroKey, 1, false);
 
@@ -348,6 +426,7 @@ export function createInitialState(seed?: number, settings?: Partial<GameSetting
     phase: 'playing',
     seed: actualSeed,
     macroName,
+    diceMode,
     hp: 5,
     maxHp: 5,
     weapons: [],
@@ -360,6 +439,7 @@ export function createInitialState(seed?: number, settings?: Partial<GameSetting
     bucklerReady: false,
     heroKey,
     bossKey,
+    bossStage: 0,
     tiles: revealedTiles,
     combat: null,
     modal: { type: 'none' },
@@ -456,6 +536,19 @@ function landOnTile(
     lastMoveWasWarp: Boolean(options?.wasWarp),
     lastMoveId: (state.lastMoveId ?? 0) + 1,
   };
+
+  // Sever any unguarded Core Accretion Tether on arrival (e.g., after Subspace Jammer)
+  if (tile.tether && !tile.tether.severed && !tile.monster?.alive) {
+    const updatedTiles = cloneTiles(next.tiles);
+    updatedTiles[targetKey].tether!.severed = true;
+    syncHarvesterMonster(updatedTiles, next.bossKey, next.bossStage);
+    const { severed, total } = countSeveredTethers(updatedTiles);
+    next = addToast(
+      { ...next, tiles: updatedTiles },
+      `Accretion Tether severed (${severed}/${total}) — Harvester Aperture −1 Str!`,
+      'good'
+    );
+  }
 
   if (tile.portal && !tile.portal.activated) {
     const updatedTiles = cloneTiles(next.tiles);
@@ -659,7 +752,7 @@ export function chooseBookSkill(state: GameState, skillId: SkillId): GameState {
 
   let overflowToOrbit = false;
   if (skillId === 'tough_hide') {
-    const newMax = next.maxHp + 1;
+    const newMax = next.maxHp + 2;
     const newHp = Math.min(newMax, next.hp + 2);
     next = { ...next, maxHp: newMax, hp: newHp };
   } else if (skillId === 'spellweave') {
@@ -729,11 +822,12 @@ function grantLootQueue(state: GameState, items: PendingLoot[]): GameState {
       }
       if (next.weapons.length < 2) {
         next = { ...next, weapons: [...next.weapons, loot.weapon] };
+        const tag = formatWeaponShort(loot.weapon, next.diceMode);
         next = addToast(
           next,
           loot.treasure
-            ? `Equipped ${loot.weapon.name} (+${loot.weapon.atk}) + ${loot.treasure}◆`
-            : `Equipped ${loot.weapon.name} (+${loot.weapon.atk})`,
+            ? `Equipped ${loot.weapon.name} (${tag}) + ${loot.treasure}◆`
+            : `Equipped ${loot.weapon.name} (${tag})`,
           'good'
         );
       } else if (canAutoUpgradeWeapon(next, loot.weapon)) {
@@ -804,9 +898,23 @@ export function equipOrSwapLoot(state: GameState, slotIndex: number): GameState 
     const dropped = weapons[slotIndex];
     if (!dropped) return state;
     weapons[slotIndex] = pending.loot.weapon;
-    tiles[pending.tileKey].floorLoot.push({ type: 'weapon', weapon: dropped });
-    next = { ...next, weapons, tiles };
-    next = addToast(next, `Swapped in ${pending.loot.weapon.name} (+${pending.loot.weapon.atk})`, 'good');
+    if (state.diceMode === 'dice_bays') {
+      const val = getSalvageValue(state);
+      next = { ...next, weapons, treasure: next.treasure + val };
+      next = addToast(
+        next,
+        `Slotted ${pending.loot.weapon.name} (${formatWeaponShort(pending.loot.weapon, 'dice_bays')}) · salvaged ${dropped.name} (+${val}◆)`,
+        'good'
+      );
+    } else {
+      tiles[pending.tileKey].floorLoot.push({ type: 'weapon', weapon: dropped });
+      next = { ...next, weapons, tiles };
+      next = addToast(
+        next,
+        `Swapped in ${pending.loot.weapon.name} (+${pending.loot.weapon.atk})`,
+        'good'
+      );
+    }
   } else if (pending.loot.type === 'scroll') {
     const scrolls = [...state.scrolls];
     const dropped = scrolls[slotIndex];
@@ -828,7 +936,7 @@ export function salvageLoot(state: GameState): GameState {
     ...state,
     treasure: state.treasure + val,
   };
-  next = addToast(next, `Salvaged ${describeLoot(pending.loot)} for +${val}◆`, 'good');
+  next = addToast(next, `Salvaged ${describeLoot(pending.loot, state.diceMode)} for +${val}◆`, 'good');
   return advanceOverflowQueue(next, overflowQueue);
 }
 
@@ -837,7 +945,11 @@ export function leaveLootOnFloor(state: GameState): GameState {
   const { pending, overflowQueue } = state.modal;
   const tiles = cloneTiles(state.tiles);
   tiles[pending.tileKey].floorLoot.push(pending.loot);
-  const next = addToast({ ...state, tiles }, `Left ${describeLoot(pending.loot)} in orbit.`, 'info');
+  const next = addToast(
+    { ...state, tiles },
+    `Left ${describeLoot(pending.loot, state.diceMode)} in orbit.`,
+    'info'
+  );
   return advanceOverflowQueue(next, overflowQueue);
 }
 
@@ -863,7 +975,7 @@ export function salvageFloorLoot(state: GameState, tileKey: TileKey, lootIndex: 
     tiles,
     treasure: state.treasure + val,
   };
-  return addToast(next, `Salvaged ${describeLoot(loot)} for +${val}◆`, 'good');
+  return addToast(next, `Salvaged ${describeLoot(loot, state.diceMode)} for +${val}◆`, 'good');
 }
 
 export function openChestChoice(state: GameState, choice: 'trinket' | 'bundle'): GameState {
@@ -955,6 +1067,43 @@ export function openChestChoice(state: GameState, choice: 'trinket' | 'bundle'):
 
 // ---------- Combat ----------
 
+function createFreshCombat(
+  state: Pick<GameState, 'tiles'>,
+  monsterKey: TileKey,
+  approachKey: TileKey
+): ActiveCombat {
+  return {
+    monsterKey,
+    approachKey,
+    selectedScrollIds: [],
+    bloodPact: false,
+    phase: 'preview',
+    dice: null,
+    rollTotal: null,
+    appliedBonus: 0,
+    doublesBonus: 0,
+    sixesBonus: 0,
+    secondWindUsed: Boolean(state.tiles[monsterKey]?.precisionRerollUsed),
+    charmUsed: false,
+    bloodPactPaid: false,
+    outcome: null,
+    pushedThrough: false,
+    hazardTiePush: false,
+    edgeCalibrationTriggered: false,
+    naturalCritTriggered: false,
+    targetLockApplied: false,
+    heavyHullHit: false,
+    tetherSevered: false,
+    gauntletStageCleared: null,
+    lastRerolledDie: null,
+    thrusterRerolls: [],
+    damageTaken: 0,
+    healedAmount: 0,
+    rerollCount: 0,
+    note: null,
+  };
+}
+
 export function openCombat(state: GameState, monsterKey: TileKey): GameState {
   if (state.phase !== 'playing' || state.combat || state.modal.type !== 'none') return state;
   const { attackableMonsters } = getReachableMap(state);
@@ -966,32 +1115,51 @@ export function openCombat(state: GameState, monsterKey: TileKey): GameState {
     next = landOnTile(state, entry.approachKey, { movePath: entry.path, wasWarp: false });
   }
 
-  const combat: ActiveCombat = {
-    monsterKey,
-    approachKey: entry.approachKey,
-    selectedScrollIds: [],
-    bloodPact: false,
-    phase: 'preview',
-    dice: null,
-    rollTotal: null,
-    appliedBonus: 0,
-    doublesBonus: 0,
-    sixesBonus: 0,
-    secondWindUsed: false,
-    charmUsed: false,
-    bloodPactPaid: false,
-    outcome: null,
-    pushedThrough: false,
-    hazardTiePush: false,
-    edgeCalibrationTriggered: false,
-    thrusterRerolls: [],
-    damageTaken: 0,
-    healedAmount: 0,
-    rerollCount: 0,
-    note: null,
-  };
+  if (monsterKey === next.bossKey) {
+    const syncedTiles = cloneTiles(next.tiles);
+    syncHarvesterMonster(syncedTiles, next.bossKey, next.bossStage);
+    next = { ...next, tiles: syncedTiles };
+  }
 
+  const combat = createFreshCombat(next, monsterKey, entry.approachKey);
   return { ...next, combat, banishMode: false };
+}
+
+/**
+ * Advances directly from a cleared Harvester Gauntlet stage (0 -> 1 or 1 -> 2)
+ * into the next stage preview inside CombatSheet without breaking off.
+ */
+export function advanceGauntletStage(state: GameState): GameState {
+  if (!state.combat || state.combat.phase !== 'resolved') return state;
+  const cleared = state.combat.gauntletStageCleared;
+  if (cleared !== 0 && cleared !== 1) return state;
+
+  const nextStage = (cleared + 1) as 1 | 2;
+  const tiles = cloneTiles(state.tiles);
+  syncHarvesterMonster(tiles, state.bossKey, nextStage, true);
+
+  const nextState: GameState = {
+    ...state,
+    bossStage: nextStage,
+    tiles,
+  };
+  const nextCombat = createFreshCombat(nextState, state.bossKey, state.combat.approachKey);
+  return { ...nextState, combat: nextCombat };
+}
+
+/**
+ * Retries the current Harvester Gauntlet stage in-place after a Stalemate, Shield Block,
+ * or non-fatal Hull Breach without retreating (preserves stage progress & Target Lock).
+ */
+export function retryGauntletStage(state: GameState): GameState {
+  if (!state.combat || state.combat.phase !== 'resolved' || state.phase !== 'playing') return state;
+  const monster = state.tiles[state.combat.monsterKey]?.monster;
+  if (!monster?.isBoss || !monster.alive) return state;
+  if (state.combat.gauntletStageCleared === 0 || state.combat.gauntletStageCleared === 1) {
+    return advanceGauntletStage(state);
+  }
+  const nextCombat = createFreshCombat(state, state.bossKey, state.combat.approachKey);
+  return { ...state, combat: nextCombat };
 }
 
 export function closeCombat(state: GameState): GameState {
@@ -1000,6 +1168,32 @@ export function closeCombat(state: GameState): GameState {
 
   const combat = state.combat;
   const tiles = state.tiles;
+  const m = tiles[combat.monsterKey]?.monster;
+
+  // Committed Gauntlet: retreating from the Harvester before breaching Stage 3 resets
+  // the Xnyx perimeter back to Stage 1 (Outer Sensor Array)!
+  if (m?.isBoss && state.phase === 'playing' && m.alive) {
+    const hadProgress =
+      state.bossStage > 0 ||
+      combat.gauntletStageCleared === 0 ||
+      combat.gauntletStageCleared === 1 ||
+      (m.targetLock ?? 0) > 0;
+    const updatedTiles = cloneTiles(tiles);
+    syncHarvesterMonster(updatedTiles, state.bossKey, 0, true);
+    const resetState: GameState = {
+      ...state,
+      bossStage: 0,
+      tiles: updatedTiles,
+      combat: null,
+    };
+    return hadProgress
+      ? addToast(
+          resetState,
+          'Broke off from Harvester — Xnyx perimeter re-locked (resets to Stage 1).',
+          'warn'
+        )
+      : resetState;
+  }
 
   let next: GameState = { ...state, combat: null };
 
@@ -1007,6 +1201,14 @@ export function closeCombat(state: GameState): GameState {
     const monster = tiles[combat.monsterKey]?.monster;
     if (state.phase === 'victory') {
       return next;
+    }
+    if (combat.tetherSevered) {
+      const { severed, total } = countSeveredTethers(next.tiles);
+      next = addToast(
+        next,
+        `Accretion Tether severed (${severed}/${total}) — Harvester Aperture −1 Str!`,
+        'good'
+      );
     }
     if (monster) {
       const loot = monster.loot;
@@ -1030,7 +1232,7 @@ export function closeCombat(state: GameState): GameState {
         updatedTiles[combat.monsterKey].floorLoot.push({ type: 'weapon', weapon: loot.weapon });
         return addToast(
           { ...next, tiles: updatedTiles },
-          `Dropped ${loot.weapon.name} (+${loot.weapon.atk})`,
+          `Dropped ${loot.weapon.name} (${formatWeaponShort(loot.weapon, next.diceMode)})`,
           'info'
         );
       }
@@ -1066,10 +1268,39 @@ export function toggleCombatScroll(state: GameState, scrollId: string): GameStat
   if (!state.combat || state.combat.phase !== 'preview') return state;
   const scroll = state.scrolls.find((s) => s.id === scrollId);
   if (!scroll || !SCROLL_DEFS[scroll.kind].usableInCombat) return state;
-  const selected = state.combat.selectedScrollIds.includes(scrollId)
-    ? state.combat.selectedScrollIds.filter((id) => id !== scrollId)
-    : [...state.combat.selectedScrollIds, scrollId];
-  return { ...state, combat: { ...state.combat, selectedScrollIds: selected } };
+
+  const monster = state.tiles[state.combat.monsterKey]?.monster;
+  const isPowerScroll = Boolean(SCROLL_DEFS[scroll.kind].bonus);
+
+  // Xnyx Destroyer ECM Dampener blocks +PWR consumables
+  if (isPowerScroll && monster && isEcmBlockedMonster(monster)) {
+    return addToast(state, 'ECM Dampener: +PWR consumables blocked against Destroyer!', 'warn');
+  }
+
+  const alreadySelected = state.combat.selectedScrollIds.includes(scrollId);
+  if (alreadySelected) {
+    return {
+      ...state,
+      combat: {
+        ...state.combat,
+        selectedScrollIds: state.combat.selectedScrollIds.filter((id) => id !== scrollId),
+      },
+    };
+  }
+
+  // Max 1 +PWR consumable per roll: selecting a new +PWR boost replaces any previously toggled +PWR boost
+  let baseSelected = state.combat.selectedScrollIds;
+  if (isPowerScroll) {
+    baseSelected = baseSelected.filter((id) => {
+      const s = state.scrolls.find((item) => item.id === id);
+      return !(s && SCROLL_DEFS[s.kind].bonus);
+    });
+  }
+
+  return {
+    ...state,
+    combat: { ...state.combat, selectedScrollIds: [...baseSelected, scrollId] },
+  };
 }
 
 export function toggleBloodPact(state: GameState): GameState {
@@ -1079,28 +1310,31 @@ export function toggleBloodPact(state: GameState): GameState {
   return { ...state, combat: { ...state.combat, bloodPact: !state.combat.bloodPact } };
 }
 
-function rollDie(rng?: Rng): number {
+function rollDie(sides: number, rng?: Rng): number {
   const r = rng ? rng() : Math.random();
-  return Math.floor(r * 6) + 1;
+  return Math.floor(r * sides) + 1;
 }
 
 function rollDieDetailed(
+  sides: number,
   hasSurefoot: boolean,
   rng?: Rng
 ): { value: number; rerolledFromOne: boolean } {
-  const d = rollDie(rng);
+  const d = rollDie(sides, rng);
   if (hasSurefoot && d === 1) {
-    return { value: rollDie(rng), rerolledFromOne: true };
+    return { value: rollDie(sides, rng), rerolledFromOne: true };
   }
   return { value: d, rerolledFromOne: false };
 }
 
 function rollPairWithSurefoot(
+  sides0: number,
+  sides1: number,
   hasSurefoot: boolean,
   rng?: Rng
 ): { dice: [number, number]; thrusterRerolls: Array<{ index: 0 | 1; from: number; to: number }> } {
-  const r0 = rollDieDetailed(hasSurefoot, rng);
-  const r1 = rollDieDetailed(hasSurefoot, rng);
+  const r0 = rollDieDetailed(sides0, hasSurefoot, rng);
+  const r1 = rollDieDetailed(sides1, hasSurefoot, rng);
   const thrusterRerolls: Array<{ index: 0 | 1; from: number; to: number }> = [];
   if (r0.rerolledFromOne) thrusterRerolls.push({ index: 0, from: 1, to: r0.value });
   if (r1.rerolledFromOne) thrusterRerolls.push({ index: 1, from: 1, to: r1.value });
@@ -1117,24 +1351,34 @@ function evaluateRoll(
   sixesBonus: number;
   outcome: 'win' | 'tie' | 'lose';
   edgeCalibrationTriggered: boolean;
+  naturalCritTriggered: boolean;
   canSecondWind: boolean;
   availableCharmId: string | null;
 } {
-  const monster = state.tiles[combat.monsterKey].monster!;
+  const mTile = state.tiles[combat.monsterKey];
+  const monster = mTile.monster!;
+  const [d0, d1] = getShipDiceSpecs(state.weapons, state.diceMode);
+  const effectiveStrength = getEffectiveMonsterStrength(monster);
   const hasLoadedDie = state.skills.includes('loaded_die');
   const hasTwinStrike = state.skills.includes('twin_strike');
   const hasKeenEye = state.skills.includes('high_roller');
-  const doublesBonus = hasTwinStrike && dice[0] === dice[1] ? 2 : 0;
-  const sixesBonus = hasKeenEye ? (dice[0] === 6 ? 1 : 0) + (dice[1] === 6 ? 1 : 0) : 0;
+  const doublesBonus = hasTwinStrike && dice[0] === dice[1] ? 4 : 0;
+  const sixesBonus = hasKeenEye
+    ? (isTargetingMatrixHighFace(dice[0], d0.sides) ? 1 : 0) +
+      (isTargetingMatrixHighFace(dice[1], d1.sides) ? 1 : 0)
+    : 0;
   const total = dice[0] + dice[1] + combat.appliedBonus + doublesBonus + sixesBonus;
 
-  const isWin = hasLoadedDie ? total >= monster.strength : total > monster.strength;
-  const isTie = !hasLoadedDie && total === monster.strength;
+  const isNaturalBoxcars = dice[0] === d0.sides && dice[1] === d1.sides;
+  const normalWin = hasLoadedDie ? total >= effectiveStrength : total > effectiveStrength;
+  const isWin = isNaturalBoxcars || normalWin;
+  const isTie = !isWin && !hasLoadedDie && total === effectiveStrength;
   const outcome = isWin ? 'win' : isTie ? 'tie' : 'lose';
-  const edgeCalibrationTriggered = hasLoadedDie && total === monster.strength;
+  const naturalCritTriggered = isNaturalBoxcars && !normalWin;
+  const edgeCalibrationTriggered = !naturalCritTriggered && hasLoadedDie && total === effectiveStrength;
 
-  // On a Cosmic Hazard tie, you already slipstream through cleanly with 0 Hull damage and keep the drop.
-  // Only prompt a reroll if Hull Siphon could heal on a clean victory.
+  // On a Cosmic Hazard tie (including Harvester Stage 2 Accretion Shear), you slipstream through
+  // cleanly with 0 Hull damage. Only prompt a reroll if Hull Siphon could heal on a clean victory.
   const cleanHazardTie =
     monster.isHazard &&
     outcome === 'tie' &&
@@ -1142,7 +1386,10 @@ function evaluateRoll(
 
   const shouldOfferReroll = outcome !== 'win' && !cleanHazardTie;
   const canSecondWind =
-    shouldOfferReroll && state.skills.includes('second_wind') && !combat.secondWindUsed;
+    shouldOfferReroll &&
+    state.skills.includes('second_wind') &&
+    !combat.secondWindUsed &&
+    !mTile.precisionRerollUsed;
   const availableCharmId = shouldOfferReroll
     ? combat.selectedScrollIds.find((id) => {
         const s = state.scrolls.find((item) => item.id === id);
@@ -1156,6 +1403,7 @@ function evaluateRoll(
     sixesBonus,
     outcome,
     edgeCalibrationTriggered,
+    naturalCritTriggered,
     canSecondWind,
     availableCharmId,
   };
@@ -1167,6 +1415,7 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
   const monster = state.tiles[combat.monsterKey]?.monster;
   if (!monster || !monster.alive) return state;
 
+  const ecmBlocked = isEcmBlockedMonster(monster);
   const selectedScrolls = state.scrolls.filter((s) => combat.selectedScrollIds.includes(s.id));
   const appliedBonus = calculateBaseBonus({
     monster,
@@ -1174,12 +1423,21 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
     selectedScrolls,
     trinkets: state.trinkets,
     bloodPact: combat.bloodPact,
+    diceMode: state.diceMode,
   });
 
-  // Consume ONLY bonus scrolls (+2/+3/+4) right now. Probability Core is only consumed if player rerolls!
-  const spentDamageIds = new Set(
-    selectedScrolls.filter((s) => Boolean(SCROLL_DEFS[s.kind].bonus)).map((s) => s.id)
-  );
+  // Consume at most 1 +PWR consumable right now (none if ECM blocked). Probability Core is only consumed on reroll.
+  const spentDamageIds = new Set<string>();
+  if (!ecmBlocked) {
+    let bestBoost: { id: string; bonus: number } | null = null;
+    for (const s of selectedScrolls) {
+      const b = SCROLL_DEFS[s.kind].bonus;
+      if (b && (!bestBoost || b > bestBoost.bonus)) {
+        bestBoost = { id: s.id, bonus: b };
+      }
+    }
+    if (bestBoost) spentDamageIds.add(bestBoost.id);
+  }
   const remainingScrolls = state.scrolls.filter((s) => !spentDamageIds.has(s.id));
   const remainingSelectedIds = combat.selectedScrollIds.filter((id) => !spentDamageIds.has(id));
 
@@ -1191,7 +1449,8 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
   }
 
   const hasSurefoot = state.skills.includes('reroll_ones');
-  const { dice, thrusterRerolls } = rollPairWithSurefoot(hasSurefoot, rng);
+  const [d0, d1] = getShipDiceSpecs(state.weapons, state.diceMode);
+  const { dice, thrusterRerolls } = rollPairWithSurefoot(d0.sides, d1.sides, hasSurefoot, rng);
 
   const updatedCombat: ActiveCombat = {
     ...combat,
@@ -1199,6 +1458,7 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
     appliedBonus,
     bloodPactPaid,
     dice,
+    lastRerolledDie: null,
     thrusterRerolls,
     rerollCount: 0,
     note: null,
@@ -1221,6 +1481,7 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
   updatedCombat.sixesBonus = evalRes.sixesBonus;
   updatedCombat.outcome = evalRes.outcome;
   updatedCombat.edgeCalibrationTriggered = evalRes.edgeCalibrationTriggered;
+  updatedCombat.naturalCritTriggered = evalRes.naturalCritTriggered;
 
   if (evalRes.canSecondWind || evalRes.availableCharmId) {
     return {
@@ -1235,18 +1496,56 @@ export function rollCombat(state: GameState, rng?: Rng): GameState {
 export function rerollCombat(
   state: GameState,
   source: 'second_wind' | 'charm',
-  rng?: Rng
+  rng?: Rng,
+  dieIndex?: 0 | 1
 ): GameState {
-  if (!state.combat || state.combat.phase !== 'await_reroll') return state;
+  if (!state.combat || state.combat.phase !== 'await_reroll' || !state.combat.dice) return state;
   const combat = state.combat;
+  const prevDice = state.combat.dice;
+  const mTile = state.tiles[combat.monsterKey];
+  const monster = mTile?.monster;
+  if (!monster) return state;
+
   let scrolls = state.scrolls;
+  let tiles = state.tiles;
   let selectedScrollIds = combat.selectedScrollIds;
   let secondWindUsed = combat.secondWindUsed;
   let charmUsed = combat.charmUsed;
 
+  const hasSurefoot = state.skills.includes('reroll_ones');
+  const [d0, d1] = getShipDiceSpecs(state.weapons, state.diceMode);
+  let dice: [number, number];
+  let thrusterRerolls: Array<{ index: 0 | 1; from: number; to: number }> = [];
+  let lastRerolledDie: 0 | 1 | null = null;
+  let note: string;
+
   if (source === 'second_wind') {
-    if (!state.skills.includes('second_wind') || secondWindUsed) return state;
+    if (!state.skills.includes('second_wind') || secondWindUsed || mTile.precisionRerollUsed) {
+      return state;
+    }
     secondWindUsed = true;
+    tiles = cloneTiles(state.tiles);
+    tiles[combat.monsterKey].precisionRerollUsed = true;
+
+    const chosenIndex: 0 | 1 =
+      dieIndex === 0 || dieIndex === 1
+        ? dieIndex
+        : chooseBestPrecisionDieIndex(prevDice, {
+            effectiveStrength: getEffectiveMonsterStrength(monster),
+            appliedBonus: combat.appliedBonus,
+            skills: state.skills,
+            diceSpecs: [d0, d1],
+          });
+    const rolled = rollDieDetailed(chosenIndex === 0 ? d0.sides : d1.sides, hasSurefoot, rng);
+    dice =
+      chosenIndex === 0
+        ? [rolled.value, prevDice[1]]
+        : [prevDice[0], rolled.value];
+    if (rolled.rerolledFromOne) {
+      thrusterRerolls = [{ index: chosenIndex, from: 1, to: rolled.value }];
+    }
+    lastRerolledDie = chosenIndex;
+    note = `Precision Reroute (Die ${chosenIndex + 1})!`;
   } else {
     const charmId = selectedScrollIds.find((id) => {
       const s = scrolls.find((item) => item.id === id);
@@ -1256,10 +1555,11 @@ export function rerollCombat(
     scrolls = scrolls.filter((s) => s.id !== charmId);
     selectedScrollIds = selectedScrollIds.filter((id) => id !== charmId);
     charmUsed = true;
+    const pair = rollPairWithSurefoot(d0.sides, d1.sides, hasSurefoot, rng);
+    dice = pair.dice;
+    thrusterRerolls = pair.thrusterRerolls;
+    note = 'Probability Core reroll!';
   }
-
-  const hasSurefoot = state.skills.includes('reroll_ones');
-  const { dice, thrusterRerolls } = rollPairWithSurefoot(hasSurefoot, rng);
 
   const updatedCombat: ActiveCombat = {
     ...combat,
@@ -1267,18 +1567,20 @@ export function rerollCombat(
     secondWindUsed,
     charmUsed,
     dice,
+    lastRerolledDie,
     thrusterRerolls,
     rerollCount: combat.rerollCount + 1,
-    note: source === 'second_wind' ? 'Emergency Reroute reroll!' : 'Probability Core reroll!',
+    note,
   };
 
-  const next: GameState = { ...state, scrolls, combat: updatedCombat };
+  const next: GameState = { ...state, tiles, scrolls, combat: updatedCombat };
   const evalRes = evaluateRoll(next, updatedCombat, dice);
   updatedCombat.rollTotal = evalRes.total;
   updatedCombat.doublesBonus = evalRes.doublesBonus;
   updatedCombat.sixesBonus = evalRes.sixesBonus;
   updatedCombat.outcome = evalRes.outcome;
   updatedCombat.edgeCalibrationTriggered = evalRes.edgeCalibrationTriggered;
+  updatedCombat.naturalCritTriggered = evalRes.naturalCritTriggered;
 
   if (evalRes.canSecondWind || evalRes.availableCharmId) {
     return {
@@ -1302,17 +1604,25 @@ export function resolveCombatOutcome(state: GameState): GameState {
   const tiles = cloneTiles(state.tiles);
   const mTile = tiles[combat.monsterKey];
   const monster = mTile.monster!;
+  const [d0, d1] = getShipDiceSpecs(state.weapons, state.diceMode);
+  const effectiveStrength = getEffectiveMonsterStrength(monster);
   const hasLoadedDie = state.skills.includes('loaded_die');
   const hasTwinStrike = state.skills.includes('twin_strike');
   const hasKeenEye = state.skills.includes('high_roller');
   const hasShadowstep = state.skills.includes('shadowstep');
-  const doublesBonus = hasTwinStrike && dice[0] === dice[1] ? 2 : 0;
-  const sixesBonus = hasKeenEye ? (dice[0] === 6 ? 1 : 0) + (dice[1] === 6 ? 1 : 0) : 0;
+  const doublesBonus = hasTwinStrike && dice[0] === dice[1] ? 4 : 0;
+  const sixesBonus = hasKeenEye
+    ? (isTargetingMatrixHighFace(dice[0], d0.sides) ? 1 : 0) +
+      (isTargetingMatrixHighFace(dice[1], d1.sides) ? 1 : 0)
+    : 0;
   const total = dice[0] + dice[1] + combat.appliedBonus + doublesBonus + sixesBonus;
 
-  const isWin = hasLoadedDie ? total >= monster.strength : total > monster.strength;
-  const isTie = !hasLoadedDie && total === monster.strength;
-  const edgeCalibrationTriggered = hasLoadedDie && total === monster.strength;
+  const isNaturalBoxcars = dice[0] === d0.sides && dice[1] === d1.sides;
+  const normalWin = hasLoadedDie ? total >= effectiveStrength : total > effectiveStrength;
+  const isWin = isNaturalBoxcars || normalWin;
+  const isTie = !isWin && !hasLoadedDie && total === effectiveStrength;
+  const naturalCritTriggered = isNaturalBoxcars && !normalWin;
+  const edgeCalibrationTriggered = !naturalCritTriggered && hasLoadedDie && total === effectiveStrength;
 
   const advanceFields = () => ({
     heroKey: combat.monsterKey,
@@ -1323,18 +1633,54 @@ export function resolveCombatOutcome(state: GameState): GameState {
   });
 
   if (isWin) {
+    let hp = state.hp;
+    let healedAmount = 0;
+    if (state.trinkets.includes('vampire_fang') && monster.strength >= 9 && hp < state.maxHp) {
+      healedAmount += 1;
+      hp += 1;
+    }
+    if (hasTwinStrike && dice[0] === dice[1] && hp < state.maxHp) {
+      healedAmount += 1;
+      hp += 1;
+    }
+
+    // Harvester Gauntlet Stages 0 & 1: stage cleared (must press through in one go; retreating resets to Stage 1)
+    if (monster.isBoss && state.bossStage < 2) {
+      const clearedStage = state.bossStage as 0 | 1;
+      const stageDef = HARVESTER_STAGES[clearedStage];
+      return {
+        ...state,
+        hp,
+        combat: {
+          ...combat,
+          phase: 'resolved',
+          rollTotal: total,
+          doublesBonus,
+          sixesBonus,
+          edgeCalibrationTriggered,
+          naturalCritTriggered,
+          gauntletStageCleared: clearedStage,
+          outcome: 'win',
+          damageTaken: 0,
+          healedAmount,
+          note: `Stage ${clearedStage + 1}/3 Cleared — ${stageDef.name} breached!`,
+        },
+      };
+    }
+
     monster.alive = false;
     mTile.visited = true;
     mTile.revealed = true;
     mTile.loneTerminus = false;
-    const revealedTiles = revealAround(tiles, combat.monsterKey, getSightDepth(state), hasShadowstep);
 
-    let hp = state.hp;
-    let healedAmount = 0;
-    if (state.trinkets.includes('vampire_fang') && monster.strength >= 9 && hp < state.maxHp) {
-      healedAmount = 1;
-      hp += 1;
+    let tetherSevered = false;
+    if (mTile.tether && !mTile.tether.severed) {
+      mTile.tether.severed = true;
+      tetherSevered = true;
+      syncHarvesterMonster(tiles, state.bossKey, state.bossStage);
     }
+
+    const revealedTiles = revealAround(tiles, combat.monsterKey, getSightDepth(state), hasShadowstep);
 
     let next: GameState = {
       ...state,
@@ -1349,6 +1695,9 @@ export function resolveCombatOutcome(state: GameState): GameState {
         doublesBonus,
         sixesBonus,
         edgeCalibrationTriggered,
+        naturalCritTriggered,
+        tetherSevered,
+        gauntletStageCleared: null,
         outcome: 'win',
         damageTaken: 0,
         healedAmount,
@@ -1365,8 +1714,28 @@ export function resolveCombatOutcome(state: GameState): GameState {
   }
 
   if (isTie) {
-    // Cosmic Hazard Tie: slipstream through cleanly with 0 Hull damage and recover the drop!
+    // Cosmic Hazard Tie: slipstream through cleanly with 0 Hull damage!
     if (monster.isHazard) {
+      if (monster.isBoss && state.bossStage === 1) {
+        return {
+          ...state,
+          combat: {
+            ...combat,
+            phase: 'resolved',
+            rollTotal: total,
+            doublesBonus,
+            sixesBonus,
+            gauntletStageCleared: 1,
+            outcome: 'tie',
+            pushedThrough: true,
+            hazardTiePush: true,
+            damageTaken: 0,
+            healedAmount: 0,
+            note: 'Stage 2/3 Slipstreamed! (0 Hull)',
+          },
+        };
+      }
+
       monster.alive = false;
       mTile.visited = true;
       mTile.revealed = true;
@@ -1392,25 +1761,169 @@ export function resolveCombatOutcome(state: GameState): GameState {
       };
     }
 
+    // Target Lock: Stalemate against Xnyx / Harvester permanently chips −1 Str (max −2)
+    const prevLock = monster.targetLock ?? 0;
+    const targetLockApplied = prevLock < 2;
+    if (targetLockApplied) {
+      monster.targetLock = prevLock + 1;
+    }
+
+    // Xnyx Frigate Heavy Hull: Stalemate deals 1 Hull damage (blocked by Deflector Shield)
+    if (monster.kind === 'orc') {
+      if (state.bucklerReady) {
+        return {
+          ...state,
+          tiles,
+          bucklerReady: false,
+          combat: {
+            ...combat,
+            phase: 'resolved',
+            rollTotal: total,
+            doublesBonus,
+            sixesBonus,
+            targetLockApplied,
+            heavyHullHit: true,
+            outcome: 'blocked',
+            damageTaken: 0,
+            healedAmount: 0,
+            note: targetLockApplied
+              ? 'Heavy Hull blocked (Deflector Shield) · Target Lock −1 Str'
+              : 'Heavy Hull blocked (Deflector Shield)',
+          },
+        };
+      }
+
+      const newHp = Math.max(0, state.hp - 1);
+      let heavyNext: GameState = {
+        ...state,
+        hp: newHp,
+        tiles,
+        stats: {
+          ...state.stats,
+          damageTaken: state.stats.damageTaken + 1,
+        },
+        combat: {
+          ...combat,
+          phase: 'resolved',
+          rollTotal: total,
+          doublesBonus,
+          sixesBonus,
+          targetLockApplied,
+          heavyHullHit: true,
+          outcome: 'tie',
+          damageTaken: 1,
+          healedAmount: 0,
+          note: targetLockApplied
+            ? 'Heavy Hull (−1 Hull) · Target Lock −1 Str'
+            : 'Heavy Hull (−1 Hull)',
+        },
+      };
+      if (newHp === 0) {
+        heavyNext = { ...heavyNext, phase: 'defeat', score: calculateScore(heavyNext) };
+      }
+      return heavyNext;
+    }
+
     return {
       ...state,
+      tiles,
       combat: {
         ...combat,
         phase: 'resolved',
         rollTotal: total,
         doublesBonus,
         sixesBonus,
+        targetLockApplied,
         outcome: 'tie',
         damageTaken: 0,
         healedAmount: 0,
-        note: 'Stalemate',
+        note: targetLockApplied ? 'Target Lock (−1 Str)' : 'Stalemate',
       },
     };
   }
 
-  // Cosmic Hazards are BRUTE-FORCEABLE on Loss: take Hull damage (or 0 if shielded), push through, and keep the drop.
+  // Cosmic Hazards are BRUTE-FORCEABLE on Loss: take Hull damage (or 0 if shielded), push through!
   if (monster.isHazard) {
     const hasHazardShield = state.skills.includes('hazard_shielding');
+
+    // Harvester Stage 2 (Accretion Shear): brute-forcing advances to Stage 3 if you survive!
+    if (monster.isBoss && state.bossStage === 1) {
+      if (hasHazardShield || state.bucklerReady) {
+        return {
+          ...state,
+          bucklerReady: hasHazardShield ? state.bucklerReady : false,
+          stats: { ...state.stats, fightsLost: state.stats.fightsLost + 1 },
+          combat: {
+            ...combat,
+            phase: 'resolved',
+            rollTotal: total,
+            doublesBonus,
+            sixesBonus,
+            gauntletStageCleared: 1,
+            outcome: 'blocked',
+            pushedThrough: true,
+            damageTaken: 0,
+            healedAmount: 0,
+            note: hasHazardShield
+              ? 'Hazard Shielding — pushed through Stage 2! (0 Hull)'
+              : 'Deflector Shield — pushed through Stage 2! (0 Hull)',
+          },
+        };
+      }
+
+      const dmg = monster.damage;
+      const newHp = Math.max(0, state.hp - dmg);
+      if (newHp === 0) {
+        let defeatState: GameState = {
+          ...state,
+          hp: 0,
+          stats: {
+            ...state.stats,
+            fightsLost: state.stats.fightsLost + 1,
+            damageTaken: state.stats.damageTaken + dmg,
+          },
+          combat: {
+            ...combat,
+            phase: 'resolved',
+            rollTotal: total,
+            doublesBonus,
+            sixesBonus,
+            gauntletStageCleared: null,
+            outcome: 'lose',
+            pushedThrough: false,
+            damageTaken: dmg,
+            healedAmount: 0,
+            note: null,
+          },
+        };
+        defeatState = { ...defeatState, phase: 'defeat', score: calculateScore(defeatState) };
+        return defeatState;
+      }
+
+      return {
+        ...state,
+        hp: newHp,
+        stats: {
+          ...state.stats,
+          fightsLost: state.stats.fightsLost + 1,
+          damageTaken: state.stats.damageTaken + dmg,
+        },
+        combat: {
+          ...combat,
+          phase: 'resolved',
+          rollTotal: total,
+          doublesBonus,
+          sixesBonus,
+          gauntletStageCleared: 1,
+          outcome: 'lose',
+          pushedThrough: true,
+          damageTaken: dmg,
+          healedAmount: 0,
+          note: `Pushed through Accretion Shear! (−${dmg} Hull)`,
+        },
+      };
+    }
+
     if (hasHazardShield || state.bucklerReady) {
       monster.alive = false;
       mTile.visited = true;

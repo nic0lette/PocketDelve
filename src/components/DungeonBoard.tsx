@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SCROLL_DEFS, describeLootCategory } from '../game/content';
+import {
+  SCROLL_DEFS,
+  describeLootCategory,
+  formatWeaponShort,
+  getEffectiveMonsterStrength,
+} from '../game/content';
 import { BLACK_HOLE_SIZE, HEX_R } from '../game/generator';
 import {
   getBanishableMonsterKeys,
@@ -12,6 +17,7 @@ import {
   DIR_OFFSET,
   DIRECTIONS,
   toTileKey,
+  type DiceMode,
   type GameState,
   type LootDrop,
   type Tile,
@@ -57,10 +63,10 @@ function evalCubicPoint(
   };
 }
 
-function lootBadgeText(loot: LootDrop): string {
+function lootBadgeText(loot: LootDrop, diceMode: DiceMode = 'classic'): string {
   switch (loot.type) {
     case 'weapon':
-      return `+${loot.weapon.atk}`;
+      return formatWeaponShort(loot.weapon, diceMode);
     case 'scroll':
       return SCROLL_DEFS[loot.scroll.kind].shortLabel;
     case 'key':
@@ -1035,12 +1041,14 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
         skills: state.skills,
         trinkets: state.trinkets,
         bloodPact: false,
+        secondWindUsed: Boolean(t.precisionRerollUsed),
+        diceMode: state.diceMode,
       });
       const tier = getThreatTier(odds.winPct);
       map[t.key] = { label: tier.label, color: tier.color };
     }
     return map;
-  }, [allTiles, state.weapons, state.skills, state.trinkets, inspectMode]);
+  }, [allTiles, state.weapons, state.skills, state.trinkets, state.diceMode, inspectMode]);
 
   const standingPairId = heroTile?.portal ? heroTile.portal.pairId : null;
   const activePairId = hoveredPairId ?? standingPairId;
@@ -1572,6 +1580,52 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             })}
           </g>
 
+          {/* Core Accretion Tether Energy Conduits (drawn only when BOTH Tether star and Harvester are revealed) */}
+          {bossTile && bossRevealed && (
+            <g pointerEvents="none">
+              {allTiles
+                .filter(
+                  (t) =>
+                    t.tether &&
+                    !t.tether.severed &&
+                    (inspectMode || (t.revealed && !t.loneTerminus))
+                )
+                .map((t) => {
+                  const mx = (t.px + bossTile.px) / 2;
+                  const my = (t.py + bossTile.py) / 2;
+                  const dx = bossTile.px - t.px;
+                  const dy = bossTile.py - t.py;
+                  const len = Math.hypot(dx, dy) || 1;
+                  const nx = -dy / len;
+                  const ny = dx / len;
+                  const cx = mx + nx * 24;
+                  const cy = my + ny * 24;
+                  const d = `M ${t.px.toFixed(1)} ${t.py.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${bossTile.px.toFixed(1)} ${bossTile.py.toFixed(1)}`;
+                  return (
+                    <g key={`tether_beam_${t.key}`} className="tether-beam-pulse">
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke="#fb923c"
+                        strokeWidth="5.5"
+                        opacity="0.18"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke="#fda4af"
+                        strokeWidth="1.5"
+                        strokeDasharray="6 5"
+                        opacity="0.72"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                })}
+            </g>
+          )}
+
           {/* Mystery '?' neighbor nodes (hidden in Inspect Galaxy mode) */}
           {!inspectMode && (
             <g pointerEvents="none">
@@ -1626,8 +1680,13 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             const tileAriaLabel = (() => {
               if (!interactive) return undefined;
               if (hasThreat && t.monster) {
-                return `${t.monster.name}, Strength ${t.monster.strength}${threat ? `, ${threat.label}` : ''}`;
+                const effStr = getEffectiveMonsterStrength(t.monster);
+                const tetherTag = t.tether && !t.tether.severed ? ', Accretion Tether' : '';
+                const stageTag =
+                  t.monster.isBoss ? `, Stage ${state.bossStage + 1} of 3` : '';
+                return `${t.monster.name}${stageTag}, Strength ${effStr}${threat ? `, ${threat.label}` : ''}${tetherTag}`;
               }
+              if (t.tether && !t.tether.severed) return 'Core Accretion Tether (Sever)';
               if (t.kind === 'portal' && t.portal) return `Wormhole Gate ${t.portal.label}`;
               if (t.kind === 'fountain' && t.fountain) {
                 return t.fountain.active ? 'Sympathizer Outpost (Active)' : 'Sympathizer Outpost';
@@ -1709,10 +1768,35 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                       fill="#08030a"
                       stroke={threat?.color ?? '#f43f5e'}
                       strokeWidth="2.1"
+                      strokeDasharray={state.bossStage === 1 ? '6 3' : undefined}
                     />
                     <g transform={`translate(0, -1.8) scale(${(HARVESTER_SPEC.mapSize / 58).toFixed(3)})`}>
                       <HarvesterArtwork />
                     </g>
+                    {state.bossStage > 0 && (
+                      <g transform={`translate(0, ${(-HARVESTER_SPEC.ringRadius - 1).toFixed(1)})`}>
+                        <rect
+                          x="-11.5"
+                          y="-5.5"
+                          width="23"
+                          height="11"
+                          rx="5.5"
+                          fill="#1b0d12"
+                          stroke="#fb923c"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x="0"
+                          y="3"
+                          textAnchor="middle"
+                          fill="#fed7aa"
+                          fontSize="7.8"
+                          fontWeight="800"
+                        >
+                          {state.bossStage + 1}/3
+                        </text>
+                      </g>
+                    )}
                     <MapDropBadge kind="boss" x={0} y={HARVESTER_SPEC.ringRadius - 0.5} />
                   </>
                 ) : hasThreat && t.monster?.isHazard ? (
@@ -1742,8 +1826,19 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                     const spec = getXnyxShipSpec(t.monster.kind);
                     const r = spec?.ringRadius ?? 12;
                     const dropKind = describeLootCategory(t.monster.loot, false).kind;
+                    const hasActiveTether = Boolean(t.tether && !t.tether.severed);
                     return (
                       <>
+                        {hasActiveTether && (
+                          <circle
+                            r={r + 4.5}
+                            fill="none"
+                            stroke="#fb923c"
+                            strokeWidth="1.4"
+                            strokeDasharray="3.5 2.5"
+                            className="star-pulse"
+                          />
+                        )}
                         <circle r={r + 2} fill={threat?.color ?? '#f87171'} opacity="0.16" />
                         <circle
                           r={r}
@@ -1755,6 +1850,12 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                           {spec && <XnyxShipArtwork kind={spec.kind} />}
                         </g>
                         <MapDropBadge kind={dropKind} x={0} y={r - 0.5} />
+                        {hasActiveTether && (
+                          <g transform={`translate(${(r * 0.78).toFixed(1)}, ${(-r * 0.78).toFixed(1)})`}>
+                            <circle r="5" fill="#1c0d07" stroke="#fb923c" strokeWidth="1.15" />
+                            <polygon points="0,-2.8 2.4,0 0,2.8 -2.4,0" fill="#fed7aa" />
+                          </g>
+                        )}
                       </>
                     );
                   })()
@@ -1856,6 +1957,13 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                     <circle r="12" fill="#081b29" stroke="#22d3ee" strokeWidth="1.9" />
                     <circle r="3" fill="#67e8f9" />
                   </>
+                ) : t.tether && !t.tether.severed ? (
+                  /* Unguarded Core Accretion Tether ready to sever on arrival (e.g. after Jammer) */
+                  <>
+                    <circle r="13.5" fill="#fb923c" opacity="0.2" className="star-pulse" />
+                    <circle r="10.5" fill="#1c0d07" stroke="#fb923c" strokeWidth="1.8" />
+                    <polygon points="0,-4.5 3.8,0 0,4.5 -3.8,0" fill="#fed7aa" />
+                  </>
                 ) : (
                   <>
                     <circle
@@ -1867,6 +1975,23 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                     />
                     {!isHero && <circle r="2.2" fill={zCol} opacity={t.visited ? 1 : 0.65} />}
                   </>
+                )}
+
+                {/* Target Lock weakened badge (−1 / −2 Str) */}
+                {hasThreat && t.monster && (t.monster.targetLock ?? 0) > 0 && (
+                  <g transform="translate(-12.5, -11.5)">
+                    <circle r="6" fill="#082032" stroke="#38bdf8" strokeWidth="1.15" />
+                    <text
+                      x="0"
+                      y="2.8"
+                      textAnchor="middle"
+                      fill="#bae6fd"
+                      fontSize="7.4"
+                      fontWeight="800"
+                    >
+                      −{t.monster.targetLock}
+                    </text>
+                  </g>
                 )}
 
                 {/* Dropped salvage badge */}
@@ -1890,7 +2015,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                       fontSize="9.5"
                       fontWeight="800"
                     >
-                      {lootBadgeText(t.floorLoot[0])}
+                      {lootBadgeText(t.floorLoot[0], state.diceMode)}
                     </text>
                   </g>
                 )}

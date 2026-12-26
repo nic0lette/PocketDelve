@@ -143,7 +143,9 @@ export function getReachableMap(
       const nextTile = tiles[nextKey];
       if (!nextTile) continue;
       const occupied = hasLivingMonster(nextTile);
-      if (occupied && !canShadowstep) continue;
+      // Xnyx Pathkeeper (jailer) Interdiction blocks Cloaking Drive transit
+      const canCloakPast = canShadowstep && nextTile.monster?.kind !== 'jailer';
+      if (occupied && !canCloakPast) continue;
 
       const nextDist = curDist + 1;
       if (dist[nextKey] === undefined || nextDist < dist[nextKey]) {

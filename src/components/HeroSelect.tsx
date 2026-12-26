@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import type { PersistedStats } from '../game/types';
+import type { DiceMode, PersistedStats } from '../game/types';
 import { AdventurerIcon, BookIcon, EntranceIcon, FountainIcon } from './Icons';
 
 export interface SavedRunSummary {
   seed: number;
   macroName: string;
+  diceMode: DiceMode;
   visitedCount: number;
   totalCount: number;
   hp: number;
@@ -15,8 +16,10 @@ interface HeroSelectProps {
   stats: PersistedStats;
   savedRun?: SavedRunSummary | null;
   initialSeed?: number | null;
+  selectedMode: DiceMode;
+  onSelectMode: (mode: DiceMode) => void;
   onResume?: () => void;
-  onStart: (seed?: number) => void;
+  onStart: (seed?: number, diceMode?: DiceMode) => void;
   onOpenShipShowcase?: () => void;
 }
 
@@ -24,6 +27,8 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
   stats,
   savedRun,
   initialSeed,
+  selectedMode,
+  onSelectMode,
   onResume,
   onStart,
   onOpenShipShowcase,
@@ -35,7 +40,7 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
   const hasCustomSeed = Number.isFinite(parsedSeed) && parsedSeed > 0;
 
   const handleStart = () => {
-    onStart(hasCustomSeed ? parsedSeed : undefined);
+    onStart(hasCustomSeed ? parsedSeed : undefined, selectedMode);
   };
 
   return (
@@ -100,11 +105,41 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
         </div>
       </div>
 
+      {/* Experimental Dice Mode Picker */}
+      <div className="mode-picker" role="radiogroup" aria-label="Dice system mode">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={selectedMode === 'classic'}
+          className={`mode-option ${selectedMode === 'classic' ? 'active' : ''}`}
+          onClick={() => onSelectMode('classic')}
+        >
+          <div className="mode-option-head">
+            <span className="mode-option-title">Classic 2d6</span>
+          </div>
+          <div className="mode-option-desc">+1 / +2 / +3 Power modules</div>
+        </button>
+
+        <button
+          type="button"
+          role="radio"
+          aria-checked={selectedMode === 'dice_bays'}
+          className={`mode-option ${selectedMode === 'dice_bays' ? 'active beta' : ''}`}
+          onClick={() => onSelectMode('dice_bays')}
+        >
+          <div className="mode-option-head">
+            <span className="mode-option-title">Dice Bays</span>
+            <span className="mode-beta-tag">BETA</span>
+          </div>
+          <div className="mode-option-desc">Steady d4+2/d6+2/d6+3 vs Volatile d8/d10/d12</div>
+        </button>
+      </div>
+
       {savedRun && onResume ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {hasCustomSeed && (
             <button className="btn btn-primary btn-full" onClick={handleStart}>
-              Launch Seed #{parsedSeed}
+              Launch Seed #{parsedSeed} ({selectedMode === 'dice_bays' ? 'Dice Bays' : 'Classic'})
             </button>
           )}
           <button
@@ -114,17 +149,21 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
             Resume Run ({savedRun.visitedCount}/{savedRun.totalCount} · {savedRun.hp}/{savedRun.maxHp} Hull)
           </button>
           <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
-            {savedRun.macroName} · Seed {savedRun.seed}
+            {savedRun.diceMode === 'dice_bays' ? 'Dice Bays (Beta)' : 'Classic 2d6'} · {savedRun.macroName} · Seed {savedRun.seed}
           </div>
           {!hasCustomSeed && (
             <button className="btn btn-secondary btn-full" onClick={handleStart}>
-              New Run
+              New Run ({selectedMode === 'dice_bays' ? 'Dice Bays' : 'Classic 2d6'})
             </button>
           )}
         </div>
       ) : (
         <button className="btn btn-primary btn-full" onClick={handleStart}>
-          {hasCustomSeed ? `Launch Seed #${parsedSeed}` : 'Launch'}
+          {hasCustomSeed
+            ? `Launch Seed #${parsedSeed} (${selectedMode === 'dice_bays' ? 'Dice Bays' : 'Classic'})`
+            : selectedMode === 'dice_bays'
+              ? 'Launch · Dice Bays (Beta)'
+              : 'Launch'}
         </button>
       )}
 

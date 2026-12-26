@@ -1,6 +1,7 @@
 import {
   ALL_TRINKET_IDS,
   COMBAT_SKILL_IDS,
+  COMBAT_TRINKET_IDS,
   SUPPORT_SKILL_IDS,
   createChestBundle,
   createMonster,
@@ -189,7 +190,8 @@ function openSparseInternalLoops(
   rng: Rng,
   tiles: Record<TileKey, Tile>,
   zoneKeys: TileKey[],
-  loopRatio: number
+  loopRatio: number,
+  excludeLoopKeys?: ReadonlySet<TileKey>
 ): void {
   const zoneSet = new Set(zoneKeys);
   const visited = new Set<TileKey>();
@@ -219,10 +221,11 @@ function openSparseInternalLoops(
     safety += 1;
     let bridged = false;
     for (const k of shuffle(rng, Array.from(visited))) {
+      if (excludeLoopKeys?.has(k)) continue;
       const t = tiles[k];
       for (const dir of shuffle(rng, DIRECTIONS)) {
         const nk = toTileKey(t.x + DIR_OFFSET[dir].x, t.y + DIR_OFFSET[dir].y);
-        if (zoneSet.has(nk) && !visited.has(nk)) {
+        if (zoneSet.has(nk) && !visited.has(nk) && !excludeLoopKeys?.has(nk)) {
           openDoor(tiles, t, dir);
           visited.add(nk);
           queue.push(nk);
@@ -239,11 +242,12 @@ function openSparseInternalLoops(
   // Only examine half the directions so each undirected pair is considered once
   const candidatePairs: Array<{ a: Tile; dir: Direction }> = [];
   for (const key of zoneKeys) {
+    if (excludeLoopKeys?.has(key)) continue;
     const a = tiles[key];
     for (const dir of ['E', 'NE', 'NW'] as const) {
       if (a.doors[dir]) continue;
       const bKey = toTileKey(a.x + DIR_OFFSET[dir].x, a.y + DIR_OFFSET[dir].y);
-      if (zoneSet.has(bKey)) {
+      if (zoneSet.has(bKey) && !excludeLoopKeys?.has(bKey)) {
         candidatePairs.push({ a, dir });
       }
     }
@@ -253,6 +257,50 @@ function openSparseInternalLoops(
   for (let i = 0; i < Math.min(extraCount, shuffled.length); i++) {
     openDoor(tiles, shuffled[i].a, shuffled[i].dir);
   }
+}
+
+/**
+ * Returns true if removing any single Mid Rim tile disconnects ALL Outer->Mid passes
+ * from ALL Mid->Core bridgeheads inside Mid Rim (a single-tile articulation choke).
+ */
+function hasMidRimArticulationChoke(
+  tiles: Record<TileKey, Tile>,
+  midKeys: readonly TileKey[],
+  midPassKeys: readonly TileKey[],
+  midToCoreBridgeKeys: readonly TileKey[]
+): boolean {
+  const uniqueEntries = Array.from(new Set(midPassKeys));
+  const uniqueExits = Array.from(new Set(midToCoreBridgeKeys));
+  if (uniqueEntries.length < 2 || uniqueExits.length < 2) return true;
+
+  const midSet = new Set(midKeys);
+  for (const blocked of midKeys) {
+    const starts = uniqueEntries.filter((k) => k !== blocked);
+    const targets = new Set(uniqueExits.filter((k) => k !== blocked));
+    if (starts.length === 0 || targets.size === 0) return true;
+
+    const seen = new Set<TileKey>(starts);
+    const queue = [...starts];
+    let idx = 0;
+    let reached = false;
+    while (idx < queue.length) {
+      const cur = queue[idx++];
+      if (targets.has(cur)) {
+        reached = true;
+        break;
+      }
+      const t = tiles[cur];
+      for (const dir of DIRECTIONS) {
+        if (!t.doors[dir]) continue;
+        const nk = toTileKey(t.x + DIR_OFFSET[dir].x, t.y + DIR_OFFSET[dir].y);
+        if (nk === blocked || !midSet.has(nk) || seen.has(nk)) continue;
+        seen.add(nk);
+        queue.push(nk);
+      }
+    }
+    if (!reached) return true;
+  }
+  return false;
 }
 
 interface PassChoice {
@@ -393,10 +441,10 @@ export interface GeneratedGalaxy {
   macroName: string;
 }
 
-function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
-  const rng: Rng = mulberry32(seed);
+function tryGenerateOnce(attemptSeed: number, originalSeed: number): GeneratedGalaxy | null {
+  const rng: Rng = mulberry32(attemptSeed);
   let itemCounter = 1;
-  const nextId = () => `g_${seed}_${itemCounter++}`;
+  const nextId = () => `g_${originalSeed}_${itemCounter++}`;
 
   const tpl = pick(rng, MACRO_TEMPLATES);
   const rot = Math.floor(rng() * 6);
@@ -425,7 +473,7 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
     outerSeeds.push(key);
   }
 
-  // 1. Grow Outer Rim (15)
+  // 1. Grow Outer Rim (15) — keep Start strictly at 3 clean 120° spokes
   const outerKeys = growZoneCluster(
     rng,
     tiles,
@@ -436,7 +484,9 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
     coreAnchor
   );
   if (!outerKeys) return null;
-  openSparseInternalLoops(rng, tiles, outerKeys, 0.22);
+  const startExclude = new Set<TileKey>([startKey]);
+  openSparseInternalLoops(rng, tiles, outerKeys, 0.24, startExclude);
+  if (!isZoneDoorConnected(tiles, outerKeys)) return null;
 
   // 2. Outer -> Mid 2 spaced bridges & grow Mid Rim (16)
   const mCandidates = findBorderPassCandidates(tiles, 'outer', null, startKey, midAnchor);
@@ -460,13 +510,18 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
     outerAnchor
   );
   if (!midKeys) return null;
-  openSparseInternalLoops(rng, tiles, midKeys, 0.22);
+  openSparseInternalLoops(rng, tiles, midKeys, 0.26);
   if (!isZoneDoorConnected(tiles, midKeys)) return null;
 
   // 3. Mid -> Core 2 spaced bridges & grow Galactic Core (15)
   const cCandidates = findBorderPassCandidates(tiles, 'mid', 'outer', null, coreAnchor);
   const cPasses = pickTwoSpacedPasses(rng, cCandidates);
   if (!cPasses) return null;
+
+  const midToCoreBridgeKeys = cPasses.map((p) => p.fromKey);
+  if (hasMidRimArticulationChoke(tiles, midKeys, midPassKeys, midToCoreBridgeKeys)) {
+    return null;
+  }
 
   const corePassKeys: TileKey[] = [];
   for (const p of cPasses) {
@@ -631,25 +686,58 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   bossTile.monster = createMonster(rng, 'boss', nextId);
   used.add(bossKey);
 
-  // 7. 2 Separate Wormhole Pairs (4 endpoints, no γ):
+  // 7. 2 Separate Wormhole Pairs (4 endpoints, no γ), both enforcing bfsDist >= 5:
   //    α (pair 0): Outer α ↔ Mid α (Mid α never on Outer->Mid pass)
-  //    β (pair 1): Mid β ↔ Core β (Mid β hexDist >= 2 from Mid α; Core β never on Mid->Core pass or adj to Harvester)
-  const alphaOuter = pick(rng, outerKeys.filter((k) => !used.has(k) && tiles[k].distance >= 2));
-  const alphaMid = pick(rng, midKeys.filter((k) => !used.has(k) && !midPassSet.has(k)));
+  //    β (pair 1): Mid β ↔ Core β (Mid β never on Outer->Mid pass, hexDist >= 2 from Mid α;
+  //                Core β never on Mid->Core pass or adj to Harvester)
+  const alphaOuterCandidates = shuffle(
+    rng,
+    outerKeys.filter((k) => !used.has(k) && tiles[k].distance >= 2)
+  );
+  let alphaOuter: TileKey | null = null;
+  let alphaMid: TileKey | null = null;
+  for (const ao of alphaOuterCandidates) {
+    const distFromAo = computeDistances(tiles, ao);
+    const amPool = midKeys.filter(
+      (k) => !used.has(k) && !midPassSet.has(k) && (distFromAo[k] ?? 0) >= 5
+    );
+    if (amPool.length > 0) {
+      alphaOuter = ao;
+      alphaMid = pick(rng, amPool);
+      break;
+    }
+  }
   if (!alphaOuter || !alphaMid) return null;
   used.add(alphaOuter);
   used.add(alphaMid);
 
-  const betaMidPool = midKeys.filter(
-    (k) => !used.has(k) && !areAdjacent(tiles[k], tiles[alphaMid]) && hexDist(tiles[k], tiles[alphaMid]) >= 2
-  );
-  const betaMid = pick(rng, betaMidPool);
-  const betaCore = pick(
+  const betaMidCandidates = shuffle(
     rng,
-    coreKeys.filter(
-      (k) => !used.has(k) && !corePassSet.has(k) && !areAdjacent(tiles[k], tiles[bossKey])
+    midKeys.filter(
+      (k) =>
+        !used.has(k) &&
+        !midPassSet.has(k) &&
+        !areAdjacent(tiles[k], tiles[alphaMid!]) &&
+        hexDist(tiles[k], tiles[alphaMid!]) >= 2
     )
   );
+  let betaMid: TileKey | null = null;
+  let betaCore: TileKey | null = null;
+  for (const bm of betaMidCandidates) {
+    const distFromBm = computeDistances(tiles, bm);
+    const bcPool = coreKeys.filter(
+      (k) =>
+        !used.has(k) &&
+        !corePassSet.has(k) &&
+        !areAdjacent(tiles[k], tiles[bossKey]) &&
+        (distFromBm[k] ?? 0) >= 5
+    );
+    if (bcPool.length > 0) {
+      betaMid = bm;
+      betaCore = pick(rng, bcPool);
+      break;
+    }
+  }
   if (!betaMid || !betaCore) return null;
   used.add(betaMid);
   used.add(betaCore);
@@ -664,7 +752,7 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   tiles[betaCore].kind = 'portal';
   tiles[betaCore].portal = { activated: false, label: 'β', pairId: 1, targetKey: betaMid };
 
-  // 8. Sympathizer Outposts (2 total: 1 Outer, 1 Mid; 0 Core)
+  // 8. Sympathizer Outposts (2 total: 1 Outer, 1 Mid; 0 Core; never on border passes)
   const outpostKeys: TileKey[] = [];
   const oOutpost = pick(
     rng,
@@ -680,7 +768,9 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
 
   const mOutpost = pick(
     rng,
-    midKeys.filter((k) => !used.has(k) && !hasNeighborInSet(tiles[k], outpostKeys, tiles))
+    midKeys.filter(
+      (k) => !used.has(k) && !midPassSet.has(k) && !hasNeighborInSet(tiles[k], outpostKeys, tiles)
+    )
   );
   if (!mOutpost) return null;
   tiles[mOutpost].kind = 'fountain';
@@ -688,7 +778,7 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   outpostKeys.push(mOutpost);
   used.add(mOutpost);
 
-  // 9. First Ones' Monoliths (zone_fixed: Outer = 3 Combat, Mid = 3 Support)
+  // 9. First Ones' Monoliths (zone_fixed: Outer = 3 Combat, Mid = 3 Support; never on border passes)
   const combatOptions = shuffle(rng, COMBAT_SKILL_IDS).slice(0, 3);
   const supportOptions = shuffle(rng, SUPPORT_SKILL_IDS).slice(0, 3);
 
@@ -702,20 +792,27 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
 
   const mono2 = pick(
     rng,
-    midKeys.filter((k) => !used.has(k) && !areAdjacent(tiles[k], tiles[mono1]))
+    midKeys.filter((k) => !used.has(k) && !midPassSet.has(k) && !areAdjacent(tiles[k], tiles[mono1]))
   );
   if (!mono2) return null;
   tiles[mono2].kind = 'book';
   tiles[mono2].book = { read: false, category: 'support', options: supportOptions };
   used.add(mono2);
 
-  // 10. First One Ruins (3 total: 1 per band, 3 unique Prototypes)
-  const vaultTrinkets = shuffle(rng, ALL_TRINKET_IDS).slice(0, 3);
+  // 10. First Ones' Ruins (3 total: 1 per band, 3 unique Prototypes; Core always draws a Combat Prototype)
+  const coreTrinket = pick(rng, COMBAT_TRINKET_IDS);
+  const otherTrinkets = shuffle(
+    rng,
+    ALL_TRINKET_IDS.filter((id) => id !== coreTrinket)
+  ).slice(0, 2);
+  const vaultTrinkets = [otherTrinkets[0], otherTrinkets[1], coreTrinket];
   const oVault = pick(rng, outerKeys.filter((k) => !used.has(k) && tiles[k].distance >= 2));
-  const mVault = pick(rng, midKeys.filter((k) => !used.has(k)));
+  const mVault = pick(rng, midKeys.filter((k) => !used.has(k) && !midPassSet.has(k)));
   const cVault = pick(
     rng,
-    coreKeys.filter((k) => !used.has(k) && !areAdjacent(tiles[k], tiles[bossKey]))
+    coreKeys.filter(
+      (k) => !used.has(k) && !corePassSet.has(k) && !areAdjacent(tiles[k], tiles[bossKey])
+    )
   );
   const vKeys = [oVault, mVault, cVault];
   if (vKeys.some((k) => !k)) return null;
@@ -735,6 +832,17 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
     tiles[key].monster = createMonster(rng, kind, nextId);
     used.add(key);
   };
+
+  // 10b. Border Crossing Guarantee: Every Void Gap has exactly 1 Xnyx Patrol + 1 Cosmic Hazard!
+  //      Outer -> Mid: Xnyx Corvette (Str 8) + Radiation Belt (Str 10 Hazard)
+  //      Mid -> Core:  Xnyx Frigate (Str 10, Heavy Hull) + Gravity Shear (Str 12 Core Hazard)
+  const midPassShuffled = shuffle(rng, midPassKeys);
+  assignThreat(midPassShuffled[0], 'skeleton');
+  assignThreat(midPassShuffled[1], 'mummy');
+
+  const corePassShuffled = shuffle(rng, corePassKeys);
+  assignThreat(corePassShuffled[0], 'orc');
+  assignThreat(corePassShuffled[1], 'gravity_shear');
 
   // 11. Outer Rim Threats & Relay Waypoints
   const startNeighbors = DIRECTIONS.filter((d) => tiles[startKey].doors[d])
@@ -768,7 +876,7 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
     }
   }
 
-  // 12. Mid Rim Threats & Relay Waypoints
+  // 12. Mid Rim Threats & Relay Waypoints (never touches midPassKeys — Pathkeepers stay intact)
   const mRem = shuffle(rng, midKeys.filter((k) => !used.has(k)));
   if (mRem.length < 2) return null;
   assignThreat(mRem[0], 'jailer');
@@ -777,17 +885,15 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   const mFill = mRem.slice(2);
   const mKinds: MonsterKind[] = shuffle(rng, [
     'skeleton',
-    'skeleton',
     'orc',
     'orc',
-    'mummy',
     'mummy',
     'orc',
     'mummy',
   ]);
   let mEmpty = 0;
   for (const k of mFill) {
-    if (mEmpty < 3 && rng() < 0.32) {
+    if (mEmpty < 2 && rng() < 0.3) {
       mEmpty += 1;
       used.add(k);
       continue;
@@ -796,7 +902,7 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
     assignThreat(k, kind);
   }
 
-  // 13. Galactic Core Threats & Relay Waypoints
+  // 13. Galactic Core Threats, 2 Core Accretion Tethers & Relay Waypoints
   const cRem = shuffle(rng, coreKeys.filter((k) => !used.has(k)));
   if (cRem.length < 5) return null;
   assignThreat(cRem[0], 'jailer');
@@ -805,9 +911,25 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   assignThreat(cRem[3], 'shadow_knight');
   assignThreat(cRem[4], 'shadow_knight');
 
+  // Designate 2 optional Core Accretion Tethers (1 Cruiser + 1 ECM Destroyer, spaced apart when possible)
+  const cruiserKeys = [cRem[1], cRem[2]];
+  const destroyerKeys = [cRem[3], cRem[4]];
+  let tetherPair: [TileKey, TileKey] = [cruiserKeys[0], destroyerKeys[0]];
+  let bestTetherDist = -1;
+  for (const ck of cruiserKeys) {
+    for (const dk of destroyerKeys) {
+      const d = hexDist(tiles[ck], tiles[dk]);
+      if (d > bestTetherDist) {
+        bestTetherDist = d;
+        tetherPair = [ck, dk];
+      }
+    }
+  }
+  tiles[tetherPair[0]].tether = { severed: false };
+  tiles[tetherPair[1]].tether = { severed: false };
+
   const cFill = cRem.slice(5);
   const cKinds: MonsterKind[] = shuffle(rng, [
-    'orc',
     'gravity_shear',
     'orc',
     'gravity_shear',
@@ -816,7 +938,7 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   ]);
   let cEmpty = 0;
   for (const k of cFill) {
-    if (cEmpty < 3 && rng() < 0.4) {
+    if (cEmpty < 2 && rng() < 0.35) {
       cEmpty += 1;
       used.add(k);
       continue;
@@ -825,26 +947,13 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
     assignThreat(k, kind);
   }
 
-  // 14. Safety Guards
-  // Start neighbors never Str >= 8
+  // 14. Safety Guards (Start neighbors never Str >= 8; protect jailers)
   for (const dir of DIRECTIONS) {
     if (!tiles[startKey].doors[dir]) continue;
     const nt = tiles[toTileKey(DIR_OFFSET[dir].x, DIR_OFFSET[dir].y)];
-    if (nt?.monster && nt.monster.strength >= 8) {
+    if (nt?.monster && nt.monster.kind !== 'jailer' && nt.monster.strength >= 8) {
       nt.monster = createMonster(rng, 'spider', nextId);
     }
-  }
-
-  // At least 1 of the 2 Outer->Mid pass tiles safe or Str <= 8
-  if (midPassKeys.every((k) => tiles[k].monster && tiles[k].monster!.strength >= 9)) {
-    const pickPass = tiles[pick(rng, midPassKeys)];
-    pickPass.monster = createMonster(rng, 'skeleton', nextId);
-  }
-
-  // At least 1 of the 2 Mid->Core pass tiles safe or Str <= 10
-  if (corePassKeys.every((k) => tiles[k].monster && tiles[k].monster!.strength >= 12)) {
-    const pickPass = tiles[pick(rng, corePassKeys)];
-    pickPass.monster = createMonster(rng, 'orc', nextId);
   }
 
   // 15. Validate invariants
@@ -857,10 +966,14 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   let portalCount = 0;
   let monoCount = 0;
   let bossCount = 0;
+  let gravityShearCount = 0;
+  let tetherCount = 0;
 
   for (const k of allKeys) {
     const t = tiles[k];
     if (t.monster?.kind === 'jailer') wardenCount += 1;
+    if (t.monster?.kind === 'gravity_shear') gravityShearCount += 1;
+    if (t.tether) tetherCount += 1;
     if (t.chest) vaultCount += 1;
     if (t.fountain) outpostCount += 1;
     if (t.portal) portalCount += 1;
@@ -888,12 +1001,25 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
     }
   }
 
+  const startDeg = DIRECTIONS.filter((d) => tiles[startKey].doors[d]).length;
+  const midHasOneXnyxOneHazard =
+    midPassKeys.filter((k) => tiles[k].monster && !tiles[k].monster!.isHazard).length === 1 &&
+    midPassKeys.filter((k) => tiles[k].monster?.isHazard).length === 1;
+  const coreHasOneXnyxOneHazard =
+    corePassKeys.filter((k) => tiles[k].monster && !tiles[k].monster!.isHazard).length === 1 &&
+    corePassKeys.filter((k) => tiles[k].monster?.isHazard).length === 1;
+
   if (
+    startDeg !== 3 ||
     omDoors !== 2 ||
     mcDoors !== 2 ||
     ocDoors !== 0 ||
+    !midHasOneXnyxOneHazard ||
+    !coreHasOneXnyxOneHazard ||
     countLoops(tiles) < 8 ||
-    wardenCount < vaultCount ||
+    wardenCount !== 4 ||
+    gravityShearCount < 1 ||
+    tetherCount !== 2 ||
     vaultCount !== 3 ||
     outpostCount !== 2 ||
     portalCount !== 4 ||
@@ -923,13 +1049,21 @@ function tryGenerateOnce(seed: number): GeneratedGalaxy | null {
   }
   if (weakReached.size < 2) return null;
 
-  return { tiles, bossKey, seed, macroName: tpl.name };
+  return { tiles, bossKey, seed: originalSeed, macroName: tpl.name };
+}
+
+function mixRetrySeed(seed: number, attempt: number): number {
+  if (attempt === 0) return seed;
+  let x = (seed ^ Math.imul(attempt + 1, 0x9e3779b1)) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+  return ((x ^ (x >>> 16)) >>> 0) || 1;
 }
 
 export function generateDungeon(seed: number): GeneratedGalaxy {
-  for (let attempt = 0; attempt < 60; attempt++) {
-    const result = tryGenerateOnce(seed + attempt);
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const result = tryGenerateOnce(mixRetrySeed(seed, attempt), seed);
     if (result) return result;
   }
-  throw new Error(`Failed to generate valid 46-star hex galaxy from seed ${seed} after 60 attempts.`);
+  throw new Error(`Failed to generate valid 46-star hex galaxy from seed ${seed} after 120 attempts.`);
 }

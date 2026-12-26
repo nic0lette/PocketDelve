@@ -154,7 +154,8 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
           isWeapon && state.weapons.length >= 2
             ? Math.min(...state.weapons.map((w) => w.atk))
             : 0;
-        const isRedundantModule = isWeapon && slotFull && loot.weapon.atk <= weakestEquipped;
+        const isRedundantModule =
+          state.diceMode !== 'dice_bays' && isWeapon && slotFull && loot.weapon.atk <= weakestEquipped;
 
         return (
           <div key={`${tile.key}_fl_${idx}`} className="room-strip-row">
@@ -166,7 +167,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
               ) : (
                 <span style={{ color: 'var(--gold-soft)', fontSize: 14 }}>◆</span>
               )}
-              <span className="room-strip-label">{describeLoot(loot)}</span>
+              <span className="room-strip-label">{describeLoot(loot, state.diceMode)}</span>
             </div>
             <div className="room-strip-actions">
               {(isWeapon || isScroll) && (

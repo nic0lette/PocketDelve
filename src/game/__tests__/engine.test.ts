@@ -3,30 +3,41 @@ import {
   BOSS_SCORE_BONUS,
   CHEST_SCORE_BONUS,
   COMBAT_SKILL_IDS,
+  COMBAT_TRINKET_IDS,
   REMAINING_HP_BONUS,
   SUPPORT_SKILL_IDS,
   UNVISITED_ROOM_BONUS,
   UNUSED_FOUNTAIN_BONUS,
   createMonster,
   describeLootCategory,
+  getEffectiveMonsterStrength,
+  getShipDiceSpecs,
   makeScroll,
 } from '../content';
 import {
+  advanceGauntletStage,
   calculateScore,
   clearActiveRun,
   closeCombat,
+  countSeveredTethers,
   createInitialState,
   drinkFountain,
+  equipOrSwapLoot,
   executeBanish,
+  getLiveEfficiencyBonus,
   hailUsedOutpost,
   loadActiveRun,
   moveToSafeTile,
   openBookModal,
   chooseBookSkill,
   openCombat,
+  pickUpFloorLoot,
+  rerollCombat,
+  retryGauntletStage,
   rollCombat,
   saveActiveRun,
   startBanishMode,
+  toggleCombatScroll,
   warpThroughPortal,
 } from '../engine';
 import { generateDungeon } from '../generator';
@@ -333,10 +344,13 @@ describe('Cosmic Hazards brute-force & Hazard Shielding', () => {
     sim = closeCombat(sim);
     expect(sim.scrolls.length).toBe(1);
 
-    // Selecting Graviton Surge (+4) applies +4 bonus and is consumed on roll
+    // Selecting Graviton Surge (+4) applies +4 bonus and is consumed on roll (use non-Destroyer so ECM doesn't block)
     let sim2 = createInitialState(10002);
     const targetKey = (Object.keys(sim2.tiles) as TileKey[]).find(
-      (k) => sim2.tiles[k].monster && !sim2.tiles[k].monster!.isBoss
+      (k) =>
+        sim2.tiles[k].monster &&
+        !sim2.tiles[k].monster!.isBoss &&
+        sim2.tiles[k].monster!.kind !== 'shadow_knight'
     )!;
     const adj2 = computeRevealedTiles(sim2.tiles, targetKey, 1).find((k) => k !== targetKey)!;
     sim2.tiles[adj2].revealed = true;
@@ -670,5 +684,472 @@ describe('Phase 1 engine fixes (Hazard Tie, Cloaking Drive, Subspace Beacon, Pro
         }
       }
     });
+  });
+});
+
+describe('Phase 2A mechanics (Generator hardening, Gauntlet, Tethers, Precision Reroute, Target Lock, Xnyx traits)', () => {
+  it('enforces all Phase 2A hardened generator invariants across 50 sequential seeds with zero collisions', () => {
+    const fingerprints = new Set<string>();
+    const bfsBetween = (
+      tiles: GameState['tiles'],
+      from: TileKey,
+      to: TileKey
+    ): number => {
+      const dist: Record<TileKey, number> = { [from]: 0 };
+      const q: TileKey[] = [from];
+      let idx = 0;
+      while (idx < q.length) {
+        const cur = q[idx++];
+        if (cur === to) return dist[cur];
+        const t = tiles[cur];
+        for (const dir of DIRECTIONS) {
+          if (!t.doors[dir]) continue;
+          const nk = toTileKey(t.x + DIR_OFFSET[dir].x, t.y + DIR_OFFSET[dir].y);
+          if (tiles[nk] && dist[nk] === undefined) {
+            dist[nk] = dist[cur] + 1;
+            q.push(nk);
+          }
+        }
+      }
+      return -1;
+    };
+
+    for (let s = 2000; s < 2050; s++) {
+      const { tiles, bossKey } = generateDungeon(s);
+      const startKey = toTileKey(0, 0);
+      const startDeg = DIRECTIONS.filter((d) => tiles[startKey].doors[d]).length;
+      expect(startDeg).toBe(3);
+
+      const allTiles = Object.values(tiles);
+      const wardens = allTiles.filter((t) => t.monster?.kind === 'jailer');
+      expect(wardens.length).toBe(4);
+
+      const gravityShears = allTiles.filter((t) => t.monster?.kind === 'gravity_shear');
+      expect(gravityShears.length).toBeGreaterThanOrEqual(1);
+
+      const tethers = allTiles.filter((t) => t.tether);
+      expect(tethers.length).toBe(2);
+      expect(tethers.every((t) => t.zone === 'core' && !t.tether!.severed)).toBe(true);
+
+      // Core Ruin always carries a Combat Prototype
+      const coreRuin = allTiles.find((t) => t.zone === 'core' && t.chest)!;
+      expect(COMBAT_TRINKET_IDS).toContain(coreRuin.chest!.trinketId);
+
+      // Border Crossing Guarantee: 1 Xnyx + 1 Hazard on BOTH Void Gaps
+      const midPassTiles = allTiles.filter(
+        (t) =>
+          t.zone === 'mid' &&
+          DIRECTIONS.some((d) => {
+            if (!t.doors[d]) return false;
+            const nb = tiles[toTileKey(t.x + DIR_OFFSET[d].x, t.y + DIR_OFFSET[d].y)];
+            return nb?.zone === 'outer';
+          })
+      );
+      const corePassTiles = allTiles.filter(
+        (t) =>
+          t.zone === 'core' &&
+          DIRECTIONS.some((d) => {
+            if (!t.doors[d]) return false;
+            const nb = tiles[toTileKey(t.x + DIR_OFFSET[d].x, t.y + DIR_OFFSET[d].y)];
+            return nb?.zone === 'mid';
+          })
+      );
+      expect(midPassTiles.length).toBe(2);
+      expect(midPassTiles.filter((t) => t.monster && !t.monster.isHazard).length).toBe(1);
+      expect(midPassTiles.filter((t) => t.monster?.isHazard).length).toBe(1);
+      expect(corePassTiles.length).toBe(2);
+      expect(corePassTiles.filter((t) => t.monster && !t.monster.isHazard).length).toBe(1);
+      expect(corePassTiles.filter((t) => t.monster?.isHazard).length).toBe(1);
+
+      // Wormhole bfsDist >= 5 & β never on Mid pass
+      const alphaOuter = allTiles.find((t) => t.portal?.label === 'α' && t.zone === 'outer')!;
+      const betaMid = allTiles.find((t) => t.portal?.label === 'β' && t.zone === 'mid')!;
+      expect(midPassTiles.map((t) => t.key)).not.toContain(betaMid.key);
+      expect(bfsBetween(tiles, alphaOuter.key, alphaOuter.portal!.targetKey)).toBeGreaterThanOrEqual(5);
+      expect(bfsBetween(tiles, betaMid.key, betaMid.portal!.targetKey)).toBeGreaterThanOrEqual(5);
+
+      // Unique layout fingerprint per sequential seed
+      const fp = `${bossKey}|${alphaOuter.key}|${betaMid.key}|${tethers.map((t) => t.key).sort().join(',')}`;
+      fingerprints.add(fp);
+    }
+    expect(fingerprints.size).toBe(50);
+  });
+
+  it('enforces Committed 3-stage Harvester Gauntlet (retreat resets to Stage 1, retry stays on Stage 3) and Natural 6+6 Critical Breakthrough', () => {
+    let state = createInitialState(10001);
+    const bossKey = state.bossKey;
+    const adjKey = computeRevealedTiles(state.tiles, bossKey, 1).find((k) => k !== bossKey)!;
+    state.tiles[adjKey].revealed = true;
+    state.tiles[adjKey].visited = true;
+    state.tiles[adjKey].monster = undefined;
+    state.tiles[bossKey].revealed = true;
+    state.heroKey = adjKey;
+    state.weapons = [
+      { id: 'w1', name: 'Nova Lance', atk: 3, tier: 3 },
+      { id: 'w2', name: 'Aegis Array', atk: 3, tier: 3 },
+    ];
+    state.skills = ['hazard_shielding'];
+
+    // Stage 0: Outer Sensor Array (Str 11, 1 DMG, non-hazard)
+    expect(state.bossStage).toBe(0);
+    expect(state.tiles[bossKey].monster!.strength).toBe(11);
+    expect(state.tiles[bossKey].monster!.isHazard).toBe(false);
+
+    state = openCombat(state, bossKey);
+    // Roll 3 + 3 + 6 = 12 > 11 -> Stage 1 cleared!
+    state = rollCombat(state, fixedRng(dieVal(3), dieVal(3)));
+    expect(state.combat?.outcome).toBe('win');
+    expect(state.combat?.gauntletStageCleared).toBe(0);
+    expect(state.phase).toBe('playing');
+
+    // Retreating mid-Gauntlet resets Harvester perimeter back to Stage 0!
+    state = closeCombat(state);
+    expect(state.bossStage).toBe(0);
+    expect(state.tiles[bossKey].monster!.strength).toBe(11);
+    expect(state.tiles[bossKey].monster!.isHazard).toBe(false);
+
+    // Committed run straight through all 3 stages:
+    state = openCombat(state, bossKey);
+    state = rollCombat(state, fixedRng(dieVal(3), dieVal(3))); // Clear Stage 1
+    state = advanceGauntletStage(state);
+    expect(state.bossStage).toBe(1);
+    expect(state.tiles[bossKey].monster!.strength).toBe(13);
+    expect(state.tiles[bossKey].monster!.isHazard).toBe(true);
+
+    // Stage 2 Accretion Shear: lose roll (1 + 1 + 6 = 8 < 13) -> Hazard Shielding pushes through for 0 Hull!
+    const hpBefore = state.hp;
+    state = rollCombat(state, fixedRng(dieVal(1), dieVal(1)));
+    expect(state.combat?.outcome).toBe('blocked');
+    expect(state.combat?.pushedThrough).toBe(true);
+    expect(state.combat?.gauntletStageCleared).toBe(1);
+    expect(state.hp).toBe(hpBefore);
+
+    // Advance straight into Stage 3 (Singularity Aperture, Str 15, 2 DMG, non-hazard)
+    state = advanceGauntletStage(state);
+    expect(state.bossStage).toBe(2);
+    expect(state.tiles[bossKey].monster!.strength).toBe(15);
+    expect(state.tiles[bossKey].monster!.isHazard).toBe(false);
+
+    // Tie on Stage 3 (5 + 4 + 6 = 15): Target Lock drops Aperture 15 -> 14, retryGauntletStage keeps Stage 3!
+    state = rollCombat(state, fixedRng(dieVal(5), dieVal(4)));
+    expect(state.combat?.outcome).toBe('tie');
+    expect(state.combat?.targetLockApplied).toBe(true);
+    expect(getEffectiveMonsterStrength(state.tiles[bossKey].monster!)).toBe(14);
+    state = retryGauntletStage(state);
+    expect(state.bossStage).toBe(2);
+    expect(state.combat?.phase).toBe('preview');
+
+    // Strip all weapons (+0 PWR!) and roll Natural 6+6 (12 < 14) -> Critical Breakthrough STILL wins!
+    state.weapons = [];
+    const bareOdds = calculateCombatOdds({
+      monster: state.tiles[bossKey].monster!,
+      weapons: [],
+      selectedScrolls: [],
+      skills: [],
+      trinkets: [],
+      bloodPact: false,
+    });
+    expect(bareOdds.guaranteedLoss).toBe(false);
+    expect(bareOdds.winProb).toBeCloseTo(1 / 36, 5);
+
+    state = rollCombat(state, fixedRng(dieVal(6), dieVal(6)));
+    expect(state.combat?.naturalCritTriggered).toBe(true);
+    expect(state.phase).toBe('victory');
+    expect(state.tiles[bossKey].monster!.alive).toBe(false);
+  });
+
+  it('severs Core Accretion Tethers to reduce Harvester Aperture Strength by −1 each', () => {
+    let state = createInitialState(10002);
+    const tetherTiles = Object.values(state.tiles).filter((t) => t.tether);
+    expect(tetherTiles.length).toBe(2);
+
+    // Put Harvester at Stage 2 (Aperture) so we can observe strength dropping live 15 -> 14 -> 13
+    state.bossStage = 2;
+    state.tiles[state.bossKey].monster!.strength = 15;
+
+    // Sever Tether #1 via combat win
+    const t1 = tetherTiles[0];
+    const adj1 = computeRevealedTiles(state.tiles, t1.key, 1).find((k) => k !== t1.key)!;
+    state.tiles[adj1].revealed = true;
+    state.tiles[adj1].visited = true;
+    state.tiles[adj1].monster = undefined;
+    state.tiles[t1.key].revealed = true;
+    state.heroKey = adj1;
+    state.weapons = [
+      { id: 'w1', name: 'Nova Lance', atk: 3, tier: 3 },
+      { id: 'w2', name: 'Aegis Array', atk: 3, tier: 3 },
+    ];
+    state = openCombat(state, t1.key);
+    state = rollCombat(state, fixedRng(dieVal(6), dieVal(6)));
+    expect(state.combat?.tetherSevered).toBe(true);
+    expect(countSeveredTethers(state.tiles).severed).toBe(1);
+    expect(state.tiles[state.bossKey].monster!.strength).toBe(14);
+    state = closeCombat(state);
+
+    // Sever Tether #2 via Subspace Jammer + moving onto the star
+    const t2 = tetherTiles[1];
+    const adj2 = computeRevealedTiles(state.tiles, t2.key, 1).find((k) => k !== t2.key)!;
+    state.tiles[adj2].revealed = true;
+    state.tiles[adj2].visited = true;
+    state.tiles[adj2].monster = undefined;
+    state.tiles[t2.key].revealed = true;
+    state.heroKey = adj2;
+    state.scrolls = [makeScroll('banish', 'jam_tether')];
+    state = executeBanish(startBanishMode(state), t2.key);
+    expect(countSeveredTethers(state.tiles).severed).toBe(1);
+    state = moveToSafeTile(state, t2.key);
+    expect(countSeveredTethers(state.tiles).severed).toBe(2);
+    expect(state.tiles[state.bossKey].monster!.strength).toBe(13);
+  });
+
+  it('rerolls only 1 chosen die with Precision Reroute and locks usage to 1× per star', () => {
+    let state = createInitialState(10003);
+    const targetKey = (Object.keys(state.tiles) as TileKey[]).find(
+      (k) => state.tiles[k].monster?.kind === 'skeleton'
+    )!; // Str 8
+    const adjKey = computeRevealedTiles(state.tiles, targetKey, 1).find((k) => k !== targetKey)!;
+    state.tiles[adjKey].revealed = true;
+    state.tiles[adjKey].visited = true;
+    state.tiles[adjKey].monster = undefined;
+    state.tiles[targetKey].revealed = true;
+    state.heroKey = adjKey;
+    state.weapons = [];
+    state.skills = ['second_wind'];
+
+    state = openCombat(state, targetKey);
+    // Roll [5, 2] = 7 < 8 -> await_reroll
+    state = rollCombat(state, fixedRng(dieVal(5), dieVal(2)));
+    expect(state.combat?.phase).toBe('await_reroll');
+    expect(state.combat?.dice).toEqual([5, 2]);
+
+    // Precision Reroute Die 1 (index 1: the 2) -> rolls 4 => [5, 4] = 9 > 8 Win!
+    state = rerollCombat(state, 'second_wind', fixedRng(dieVal(4)), 1);
+    expect(state.combat?.dice).toEqual([5, 4]);
+    expect(state.combat?.lastRerolledDie).toBe(1);
+    expect(state.combat?.outcome).toBe('win');
+    expect(state.tiles[targetKey].precisionRerollUsed).toBe(true);
+  });
+
+  it('applies Target Lock (−1 Str, max −2), Frigate Heavy Hull, Destroyer ECM, Pathkeeper Interdiction, and 1 +PWR boost cap', () => {
+    let state = createInitialState(10004);
+    // 1. Frigate Heavy Hull + Target Lock
+    const frigKey = (Object.keys(state.tiles) as TileKey[]).find(
+      (k) => state.tiles[k].monster?.kind === 'orc'
+    )!;
+    const adjF = computeRevealedTiles(state.tiles, frigKey, 1).find((k) => k !== frigKey)!;
+    state.tiles[adjF].revealed = true;
+    state.tiles[adjF].visited = true;
+    state.tiles[adjF].monster = undefined;
+    state.tiles[frigKey].revealed = true;
+    state.heroKey = adjF;
+    state.weapons = [{ id: 'w1', name: 'Ion Thruster', atk: 2, tier: 2 }];
+    state.hp = 5;
+
+    state = openCombat(state, frigKey);
+    // Roll 4 + 4 + 2 = 10 == Frigate Str 10 -> Heavy Hull deals 1 Hull AND Target Lock drops Str 10 -> 9!
+    state = rollCombat(state, fixedRng(dieVal(4), dieVal(4)));
+    expect(state.combat?.heavyHullHit).toBe(true);
+    expect(state.combat?.targetLockApplied).toBe(true);
+    expect(state.hp).toBe(4);
+    expect(getEffectiveMonsterStrength(state.tiles[frigKey].monster!)).toBe(9);
+    state = closeCombat(state);
+
+    // 2. Destroyer ECM Dampener blocks +PWR boosts while allowing Probability Core
+    const destKey = (Object.keys(state.tiles) as TileKey[]).find(
+      (k) => state.tiles[k].monster?.kind === 'shadow_knight'
+    )!;
+    const adjD = computeRevealedTiles(state.tiles, destKey, 1).find((k) => k !== destKey)!;
+    state.tiles[adjD].revealed = true;
+    state.tiles[adjD].visited = true;
+    state.tiles[adjD].monster = undefined;
+    state.tiles[destKey].revealed = true;
+    state.heroKey = adjD;
+    state.scrolls = [
+      makeScroll('frost', 's_frost'),
+      makeScroll('charm', 's_charm'),
+    ];
+    state = openCombat(state, destKey);
+    state = toggleCombatScroll(state, 's_frost');
+    expect(state.combat?.selectedScrollIds).not.toContain('s_frost');
+    state = toggleCombatScroll(state, 's_charm');
+    expect(state.combat?.selectedScrollIds).toContain('s_charm');
+    state = closeCombat(state);
+
+    // 3. Max 1 +PWR consumable per roll (swaps instead of stacking)
+    state.heroKey = adjF;
+    state.scrolls = [
+      makeScroll('firebolt', 's_oc'),
+      makeScroll('graviton', 's_grav'),
+      makeScroll('charm', 's_rr'),
+    ];
+    state = openCombat(state, frigKey);
+    state = toggleCombatScroll(state, 's_oc');
+    state = toggleCombatScroll(state, 's_rr');
+    expect(state.combat?.selectedScrollIds).toEqual(['s_oc', 's_rr']);
+    state = toggleCombatScroll(state, 's_grav');
+    expect(state.combat?.selectedScrollIds).toEqual(['s_rr', 's_grav']);
+    state = closeCombat(state);
+
+    // 4. Pathkeeper Interdiction blocks Cloaking Drive transit
+    const pkKey = (Object.keys(state.tiles) as TileKey[]).find(
+      (k) => state.tiles[k].monster?.kind === 'jailer'
+    )!;
+    const pkNeighbors = computeRevealedTiles(state.tiles, pkKey, 1).filter((k) => k !== pkKey);
+    if (pkNeighbors.length >= 2) {
+      const sideA = pkNeighbors[0];
+      const sideB = pkNeighbors[1];
+      // Make a clean isolated test graph around pkKey
+      const isolated = createInitialState(10004);
+      isolated.skills = ['shadowstep'];
+      isolated.heroKey = sideA;
+      isolated.tiles[sideA].revealed = true;
+      isolated.tiles[sideA].monster = undefined;
+      isolated.tiles[pkKey].revealed = true;
+      isolated.tiles[sideB].revealed = true;
+      isolated.tiles[sideB].monster = undefined;
+      // Ensure no other revealed neighbor connects sideA to sideB directly
+      for (const t of Object.values(isolated.tiles)) {
+        if (t.key !== sideA && t.key !== pkKey && t.key !== sideB) t.revealed = false;
+      }
+      expect(getReachableMap(isolated).safePaths[sideB]).toBeUndefined();
+    }
+  });
+
+  it('applies buffed Twin-Linked Fire (+4 & +1 Hull), Targeting Matrix (5s & 6s), Reinforced Bulkheads (5->7), Breach Amplifier (Str 12+), and +55 Efficiency Bonus', () => {
+    let state = createInitialState(10005);
+    expect(UNVISITED_ROOM_BONUS).toBe(55);
+    const eff = getLiveEfficiencyBonus(state);
+    expect(eff.bonus).toBe(45 * 55);
+
+    // Reinforced Bulkheads: 5 -> 7 Max Hull
+    const monoKey = (Object.keys(state.tiles) as TileKey[]).find((k) => state.tiles[k].book)!;
+    state.tiles[monoKey].book = {
+      read: false,
+      category: 'support',
+      options: ['tough_hide', 'shadowstep', 'spellweave'],
+    };
+    state.heroKey = monoKey;
+    state.hp = 4;
+    state = openBookModal(state);
+    state = chooseBookSkill(state, 'tough_hide');
+    expect(state.maxHp).toBe(7);
+    expect(state.hp).toBe(6);
+
+    // Breach Amplifier: +0 vs Str 10, +2 vs Str 12 (even after Target Lock!)
+    const odds10 = calculateCombatOdds({
+      monster: { strength: 10 },
+      weapons: [],
+      selectedScrolls: [],
+      skills: [],
+      trinkets: ['dragonbane'],
+      bloodPact: false,
+    });
+    expect(odds10.totalBonus).toBe(0);
+    const odds12Locked = calculateCombatOdds({
+      monster: { strength: 12, targetLock: 2 },
+      weapons: [],
+      selectedScrolls: [],
+      skills: [],
+      trinkets: ['dragonbane'],
+      bloodPact: false,
+    });
+    expect(odds12Locked.totalBonus).toBe(2);
+
+    // Twin-Linked Fire (+4 & +1 Hull on win) + Targeting Matrix (5s & 6s each +1)
+    const targetKey = (Object.keys(state.tiles) as TileKey[]).find(
+      (k) => state.tiles[k].monster?.kind === 'golem'
+    )!; // Str 12
+    const adj = computeRevealedTiles(state.tiles, targetKey, 1).find((k) => k !== targetKey)!;
+    state.tiles[adj].revealed = true;
+    state.tiles[adj].visited = true;
+    state.tiles[adj].monster = undefined;
+    state.tiles[targetKey].revealed = true;
+    state.heroKey = adj;
+    state.weapons = [];
+    state.skills = ['twin_strike', 'high_roller'];
+    state.hp = 5; // below maxHp 7 so Twin-Linked heal shows!
+
+    state = openCombat(state, targetKey);
+    // Roll [5, 5]: 10 + 4 (Twin-Linked) + 2 (Targeting Matrix on both 5s!) = 16 > 12 -> Win & +1 Hull!
+    state = rollCombat(state, fixedRng(dieVal(5), dieVal(5)));
+    expect(state.combat?.outcome).toBe('win');
+    expect(state.combat?.doublesBonus).toBe(4);
+    expect(state.combat?.sixesBonus).toBe(2);
+    expect(state.combat?.rollTotal).toBe(16);
+    expect(state.combat?.healedAmount).toBe(1);
+    expect(state.hp).toBe(6);
+  });
+
+  it('supports Experimental Dice Bays (Variant B): polyhedral rolls, exact odds, salvage-on-swap, and double-max crit', () => {
+    let state = createInitialState(10006, undefined, 'dice_bays');
+    expect(state.diceMode).toBe('dice_bays');
+
+    // Bare ship starts as d6 + d6
+    expect(getShipDiceSpecs(state.weapons, 'dice_bays').map((d) => d.label)).toEqual(['d6', 'd6']);
+
+    // Equip Aegis Array (Steady d6+3) + Nova Lance (Volatile d12)
+    state.weapons = [
+      { id: 'w_aegis', name: 'Aegis Array', atk: 3, tier: 3 },
+      { id: 'w_nova', name: 'Nova Lance', atk: 3, tier: 3 },
+    ];
+    const [d0, d1] = getShipDiceSpecs(state.weapons, 'dice_bays');
+    expect(d0.label).toBe('d6+3');
+    expect(d0.sides).toBe(6);
+    expect(d0.flat).toBe(3);
+    expect(d1.label).toBe('d12');
+    expect(d1.sides).toBe(12);
+    expect(d1.flat).toBe(0);
+
+    // Exact odds sum to 100% and reflect d6+3 + d12 (range 5..21)
+    const odds = calculateCombatOdds({
+      monster: { strength: 15 },
+      weapons: state.weapons,
+      selectedScrolls: [],
+      skills: ['second_wind', 'high_roller'],
+      trinkets: [],
+      bloodPact: false,
+      diceMode: 'dice_bays',
+    });
+    expect(odds.winPct + odds.tiePct + odds.losePct).toBe(100);
+    expect(odds.winProb).toBeGreaterThan(0.35);
+
+    // Roll d6+3 (raw 6 -> 9) + d12 (raw 11 -> 11) = 20 vs Harvester Stage 3 (15) -> Win!
+    const bossKey = state.bossKey;
+    const adjKey = computeRevealedTiles(state.tiles, bossKey, 1).find((k) => k !== bossKey)!;
+    state.tiles[adjKey].revealed = true;
+    state.tiles[adjKey].visited = true;
+    state.tiles[adjKey].monster = undefined;
+    state.tiles[bossKey].revealed = true;
+    state.heroKey = adjKey;
+    state.bossStage = 2;
+    state.tiles[bossKey].monster!.strength = 15;
+    state.tiles[bossKey].monster!.isHazard = false;
+
+    state = openCombat(state, bossKey);
+    // d6 rolls 6 (0.95 -> floor(5.7)+1=6), d12 rolls 11 (0.85 -> floor(10.2)+1=11); flat +3 => 6+11+3=20
+    state = rollCombat(state, fixedRng(0.95, 0.85));
+    expect(state.combat?.dice).toEqual([6, 11]);
+    expect(state.combat?.appliedBonus).toBe(3);
+    expect(state.combat?.rollTotal).toBe(20);
+    expect(state.phase).toBe('victory');
+
+    // Salvage-on-swap: replacing a die-module pays Salvage immediately and leaves nothing in orbit
+    let swapState = createInitialState(10007, undefined, 'dice_bays');
+    swapState.weapons = [
+      { id: 'w1', name: 'Ion Thruster', atk: 1, tier: 1 },
+      { id: 'w2', name: 'Pulse Turret', atk: 1, tier: 1 },
+    ];
+    const startKey = swapState.heroKey;
+    swapState.tiles[startKey].floorLoot.push({
+      type: 'weapon',
+      weapon: { id: 'w3', name: 'Nova Lance', atk: 3, tier: 3 },
+    });
+    const prevTreasure = swapState.treasure;
+    swapState = pickUpFloorLoot(swapState, startKey, 0);
+    expect(swapState.modal.type).toBe('loot_swap'); // Never auto-upgrades in Dice Bays mode
+    swapState = equipOrSwapLoot(swapState, 0);
+    expect(swapState.weapons[0].name).toBe('Nova Lance');
+    expect(swapState.treasure).toBe(prevTreasure + 25);
+    expect(swapState.tiles[startKey].floorLoot.length).toBe(0);
   });
 });

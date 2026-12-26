@@ -25,16 +25,16 @@ for (const s of summaries) {
 
 console.log('\nBalance & Scoring:');
 console.log(
-  '| Profile  | Win % | Harv Win % | Avg Score (W) | Unvisited (W) | Avg Outp | Avg Vaults | Avg Mono  | Deaths (E/M/El/B) |'
+  '| Profile  | Win % | Harv Win % | Avg Score (W) | Unvisited (W) | Tethers | Avg Outp | Avg Vaults | Avg Mono  | Deaths (E/M/El/B) |'
 );
 console.log(
-  '| :---     | :---: | :---:      | :---:         | :---:         | :---:    | :---:      | :---:     | :---:             |'
+  '| :---     | :---: | :---:      | :---:         | :---:         | :---:   | :---:    | :---:      | :---:     | :---:             |'
 );
 for (const s of summaries) {
   const d = s.deathBreakdown;
   const deathStr = `${d.early}/${d.mid}/${d.elite}/${d.boss}`;
   console.log(
-    `| ${s.profile.padEnd(8)} | ${(s.winRate * 100).toFixed(1).padStart(4)}% | ${(s.bossKillRateWhenFought * 100).toFixed(1).padStart(9)}% | ${Math.round(s.avgScoreWin).toString().padStart(13)} | ${Math.round(s.avgUnvisitedBonusWin).toString().padStart(13)} | ${s.avgFountainsUsed.toFixed(2).padStart(8)} | ${s.avgChestsOpened.toFixed(2).padStart(10)} | ${s.avgBooksRead.toFixed(2).padStart(9)} | ${deathStr.padStart(17)} |`
+    `| ${s.profile.padEnd(8)} | ${(s.winRate * 100).toFixed(1).padStart(4)}% | ${(s.bossKillRateWhenFought * 100).toFixed(1).padStart(9)}% | ${Math.round(s.avgScoreWin).toString().padStart(13)} | ${Math.round(s.avgUnvisitedBonusWin).toString().padStart(13)} | ${s.avgTethersSevered.toFixed(2).padStart(7)} | ${s.avgFountainsUsed.toFixed(2).padStart(8)} | ${s.avgChestsOpened.toFixed(2).padStart(10)} | ${s.avgBooksRead.toFixed(2).padStart(9)} | ${deathStr.padStart(17)} |`
   );
 }
 

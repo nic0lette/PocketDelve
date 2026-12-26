@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { getLiveEfficiencyBonus } from '../game/engine';
 import type { GameState } from '../game/types';
 import { HeartIcon, SoundIcon } from './Icons';
 
@@ -19,8 +20,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenRules,
   onRestart,
 }) => {
-  const tiles = Object.values(state.tiles);
-  const visitedCount = tiles.filter((t) => t.visited).length;
+  const eff = getLiveEfficiencyBonus(state);
   const bossSpotted = Boolean(state.tiles[state.bossKey]?.revealed);
 
   const prevHpRef = useRef<number>(state.hp);
@@ -80,8 +80,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="stat-pill salvage-pill" aria-label={`Salvage ${state.treasure}`}>
           ◆ {state.treasure}
         </div>
-        <div className="stat-pill muted" aria-label={`${visitedCount} of ${tiles.length} stars`}>
-          {visitedCount}/{tiles.length}
+        <div
+          className="stat-pill efficiency-pill"
+          title={`${eff.visited}/${eff.total} stars visited · +55 efficiency bonus per unvisited star on escape`}
+          aria-label={`Efficiency bonus +${eff.bonus} (${eff.visited} of ${eff.total} stars visited)`}
+        >
+          ✦ +{eff.bonus}
         </div>
         {bossSpotted && (
           <button
@@ -90,7 +94,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Center map on Schwarzschild Harvester"
             aria-label="Center map on Schwarzschild Harvester"
           >
-            ✦ Harvester
+            ✦ Harvester{state.bossStage > 0 ? ` ${state.bossStage + 1}/3` : ''}
           </button>
         )}
       </div>

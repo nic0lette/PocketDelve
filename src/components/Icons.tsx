@@ -993,11 +993,24 @@ export const MapDropBadge: React.FC<{
 
 export const DieFace: React.FC<{
   value: number;
+  sides?: 4 | 6 | 8 | 10 | 12;
+  flat?: number;
+  accentColor?: string;
   rolling?: boolean;
   landed?: boolean;
   highlight?: 'six' | 'double' | 'thruster' | null;
   size?: number;
-}> = ({ value, rolling, landed, highlight = null, size = 56 }) => {
+}> = ({
+  value,
+  sides = 6,
+  flat = 0,
+  accentColor,
+  rolling,
+  landed,
+  highlight = null,
+  size = 56,
+}) => {
+  const clamped = Math.min(sides, Math.max(1, value));
   const pips: Record<number, Array<[number, number]>> = {
     1: [[24, 24]],
     2: [[14, 14], [34, 34]],
@@ -1006,7 +1019,6 @@ export const DieFace: React.FC<{
     5: [[14, 14], [34, 14], [24, 24], [14, 34], [34, 34]],
     6: [[14, 13], [34, 13], [14, 24], [34, 24], [14, 35], [34, 35]],
   };
-  const coords = pips[Math.min(6, Math.max(1, value))] ?? pips[1];
 
   const stroke =
     highlight === 'six'
@@ -1015,15 +1027,31 @@ export const DieFace: React.FC<{
         ? '#fb923c'
         : highlight === 'thruster'
           ? '#2dd4bf'
-          : '#38bdf8';
-  const fill =
-    highlight === 'six'
+          : accentColor ?? '#38bdf8';
+  const isClassicD6 = sides === 6;
+  const fill = isClassicD6
+    ? highlight === 'six'
       ? '#fef9c3'
       : highlight === 'double'
         ? '#ffedd5'
         : highlight === 'thruster'
           ? '#ccfbf1'
-          : '#e2e8f0';
+          : '#e2e8f0'
+    : highlight === 'six'
+      ? '#2b240c'
+      : highlight === 'double'
+        ? '#2c170b'
+        : highlight === 'thruster'
+          ? '#0b2623'
+          : '#0e1729';
+  const numColor =
+    highlight === 'six'
+      ? '#fef08a'
+      : highlight === 'double'
+        ? '#fed7aa'
+        : highlight === 'thruster'
+          ? '#99f6e4'
+          : '#f8fafc';
 
   const cls = [
     'die-svg',
@@ -1040,12 +1068,167 @@ export const DieFace: React.FC<{
       height={size}
       viewBox="0 0 48 48"
       className={cls}
-      aria-label={`Die showing ${value}`}
+      aria-label={`d${sides}${flat > 0 ? `+${flat}` : ''} showing ${clamped}`}
     >
-      <rect x="2" y="2" width="44" height="44" rx="10" fill={fill} stroke={stroke} strokeWidth="2.4" />
-      {coords.map(([cx, cy], idx) => (
-        <circle key={idx} cx={cx} cy={cy} r="4.2" fill="#0f172a" />
-      ))}
+      {sides === 6 && (
+        <>
+          <rect
+            x="2"
+            y="2"
+            width="44"
+            height="44"
+            rx="10"
+            fill={fill}
+            stroke={stroke}
+            strokeWidth="2.4"
+          />
+          {(pips[clamped] ?? pips[1]).map(([cx, cy], idx) => (
+            <circle key={idx} cx={cx} cy={cy} r="4.2" fill="#0f172a" />
+          ))}
+        </>
+      )}
+
+      {sides === 4 && (
+        <>
+          <polygon
+            points="24,3 45,42 3,42"
+            fill={fill}
+            stroke={stroke}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="24,11 38,38 10,38"
+            fill="none"
+            stroke={stroke}
+            strokeWidth="0.9"
+            opacity="0.32"
+            strokeLinejoin="round"
+          />
+          <text
+            x="24"
+            y="34.5"
+            textAnchor="middle"
+            fill={numColor}
+            fontSize="17"
+            fontWeight="900"
+          >
+            {clamped}
+          </text>
+        </>
+      )}
+
+      {sides === 8 && (
+        <>
+          <polygon
+            points="24,2 45,24 24,46 3,24"
+            fill={fill}
+            stroke={stroke}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="24,9 37,24 24,39 11,24"
+            fill="none"
+            stroke={stroke}
+            strokeWidth="0.9"
+            opacity="0.34"
+          />
+          <text
+            x="24"
+            y="30"
+            textAnchor="middle"
+            fill={numColor}
+            fontSize="18"
+            fontWeight="900"
+          >
+            {clamped}
+          </text>
+        </>
+      )}
+
+      {sides === 10 && (
+        <>
+          <polygon
+            points="24,2 43,19 36,44 12,44 5,19"
+            fill={fill}
+            stroke={stroke}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M 24 2 L 24 10 M 43 19 L 35 22 M 5 19 L 13 22 M 36 44 L 31 36 M 12 44 L 17 36"
+            stroke={stroke}
+            strokeWidth="0.95"
+            opacity="0.34"
+          />
+          <text
+            x="24"
+            y="31"
+            textAnchor="middle"
+            fill={numColor}
+            fontSize={clamped >= 10 ? '16' : '18'}
+            fontWeight="900"
+          >
+            {clamped}
+          </text>
+        </>
+      )}
+
+      {sides === 12 && (
+        <>
+          <polygon
+            points="24,2 37,6 45,17 45,31 37,42 24,46 11,42 3,31 3,17 11,6"
+            fill={fill}
+            stroke={stroke}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="24,9 36,18 31.5,33 16.5,33 12,18"
+            fill="none"
+            stroke={stroke}
+            strokeWidth="1"
+            opacity="0.36"
+            strokeLinejoin="round"
+          />
+          <text
+            x="24"
+            y="30"
+            textAnchor="middle"
+            fill={numColor}
+            fontSize={clamped >= 10 ? '15.5' : '17.5'}
+            fontWeight="900"
+          >
+            {clamped}
+          </text>
+        </>
+      )}
+
+      {flat > 0 && (
+        <g transform="translate(36, 37)">
+          <rect
+            x="-10"
+            y="-7.5"
+            width="20"
+            height="14.5"
+            rx="7"
+            fill="#041220"
+            stroke={stroke}
+            strokeWidth="1.4"
+          />
+          <text
+            x="0"
+            y="3"
+            textAnchor="middle"
+            fill="#7dd3fc"
+            fontSize="9.5"
+            fontWeight="900"
+          >
+            +{flat}
+          </text>
+        </g>
+      )}
     </svg>
   );
 };

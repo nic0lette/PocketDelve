@@ -1,5 +1,7 @@
 export type Direction = 'E' | 'NE' | 'NW' | 'W' | 'SW' | 'SE';
 
+export type DiceMode = 'classic' | 'dice_bays';
+
 export interface Coord {
   x: number;
   y: number;
@@ -95,6 +97,12 @@ export interface Monster {
   isHazard: boolean;
   loot: LootDrop;
   alive: boolean;
+  /** Permanent strength reduction from Stalemate Target Lock (0..2) */
+  targetLock?: number;
+}
+
+export interface TetherData {
+  severed: boolean;
 }
 
 export interface ChestRewardBundle {
@@ -165,6 +173,9 @@ export interface Tile {
   portal?: PortalData;
   chest?: ChestData;
   book?: BookData;
+  tether?: TetherData;
+  /** Tracks whether 1-die Precision Reroute has already been used on this star */
+  precisionRerollUsed?: boolean;
   floorLoot: LootDrop[];
 }
 
@@ -201,6 +212,14 @@ export interface ActiveCombat {
   pushedThrough?: boolean;
   hazardTiePush?: boolean;
   edgeCalibrationTriggered?: boolean;
+  naturalCritTriggered?: boolean;
+  targetLockApplied?: boolean;
+  heavyHullHit?: boolean;
+  tetherSevered?: boolean;
+  /** Set when a Gauntlet stage (0 or 1) is cleared and player can advance or disengage */
+  gauntletStageCleared?: 0 | 1 | null;
+  /** Which die (0 or 1) was precision-rerolled on the most recent reroll */
+  lastRerolledDie?: 0 | 1 | null;
   thrusterRerolls?: Array<{ index: 0 | 1; from: number; to: number }>;
   damageTaken: number;
   healedAmount: number;
@@ -268,6 +287,7 @@ export interface GameState {
   phase: GamePhase;
   seed: number;
   macroName: string;
+  diceMode?: DiceMode;
   hp: number;
   maxHp: number;
   weapons: Weapon[];
@@ -280,6 +300,8 @@ export interface GameState {
   bucklerReady: boolean;
   heroKey: TileKey;
   bossKey: TileKey;
+  /** Current stage of the 3-stage Schwarzschild Harvester Gauntlet (0 = Sensor Array, 1 = Accretion Shear, 2 = Singularity Aperture) */
+  bossStage: 0 | 1 | 2;
   tiles: Record<TileKey, Tile>;
   combat: ActiveCombat | null;
   modal: ActiveModal;

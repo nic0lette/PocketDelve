@@ -10,6 +10,7 @@ import { TopBar } from './components/TopBar';
 import { setAudioEnabled, sfx } from './game/audio';
 import {
   acceptCombatResult,
+  advanceGauntletStage,
   cancelBanishMode,
   chooseBookSkill,
   clearActiveRun,
@@ -34,6 +35,7 @@ import {
   pickUpFloorLoot,
   recordRunResult,
   rerollCombat,
+  retryGauntletStage,
   rollCombat,
   salvageFloorLoot,
   salvageLoot,
@@ -47,7 +49,7 @@ import {
   useMendScroll,
   warpThroughPortal,
 } from './game/engine';
-import type { GameState, PersistedStats, TileKey } from './game/types';
+import type { DiceMode, GameState, PersistedStats, TileKey } from './game/types';
 import { registerServiceWorker } from './pwa';
 
 function summarizeRun(run: GameState | null): SavedRunSummary | null {
@@ -56,6 +58,7 @@ function summarizeRun(run: GameState | null): SavedRunSummary | null {
   return {
     seed: run.seed,
     macroName: run.macroName,
+    diceMode: run.diceMode === 'dice_bays' ? 'dice_bays' : 'classic',
     visitedCount: tiles.filter((t) => t.visited).length,
     totalCount: tiles.length,
     hp: run.hp,
@@ -79,14 +82,28 @@ function getInitialUrlSeed(): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
+function getInitialUrlMode(): DiceMode | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('mode');
+  if (raw === 'dice' || raw === 'dice_bays') return 'dice_bays';
+  if (raw === 'classic') return 'classic';
+  return null;
+}
+
 export const App: React.FC = () => {
   const [initialSeed] = useState<number | null>(() => getInitialUrlSeed());
+  const [selectedMode, setSelectedMode] = useState<DiceMode>(() => {
+    const urlMode = getInitialUrlMode();
+    if (urlMode) return urlMode;
+    const saved = loadActiveRun();
+    return saved?.diceMode === 'dice_bays' ? 'dice_bays' : 'classic';
+  });
   const [persisted, setPersisted] = useState<PersistedStats>(() => loadPersistedStats());
   const [prevPersisted, setPrevPersisted] = useState<PersistedStats>(() => loadPersistedStats());
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSettings().soundEnabled);
-  // If user opened a shared ?seed= link, show title screen pre-filled with that seed (keeping saved run resumable)
+  // If user opened a shared ?seed= or ?mode= link, show title screen pre-filled with that seed/mode
   const [state, setState] = useState<GameState | null>(() =>
-    getInitialUrlSeed() !== null ? null : loadActiveRun()
+    getInitialUrlSeed() !== null || getInitialUrlMode() !== null ? null : loadActiveRun()
   );
   const [savedSummary, setSavedSummary] = useState<SavedRunSummary | null>(() =>
     summarizeRun(loadActiveRun())
@@ -232,7 +249,9 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [state, inspectMode]);
 
-  const startRun = (seed?: number) => {
+  const startRun = (seed?: number, modeOverride?: DiceMode) => {
+    const activeMode: DiceMode = modeOverride ?? stateRef.current?.diceMode ?? selectedMode;
+    setSelectedMode(activeMode);
     recordedSeedRef.current = null;
     lastDamageTakenRef.current = 0;
     setShaking(false);
@@ -240,7 +259,7 @@ export const App: React.FC = () => {
     setFocusTarget(null);
     setPrevPersisted(persisted);
     sfx.toggle();
-    const fresh = createInitialState(seed);
+    const fresh = createInitialState(seed, undefined, activeMode);
     saveActiveRun(fresh);
     setSavedSummary(summarizeRun(fresh));
     setState(fresh);
@@ -330,6 +349,11 @@ export const App: React.FC = () => {
           stats={persisted}
           savedRun={savedSummary}
           initialSeed={initialSeed}
+          selectedMode={selectedMode}
+          onSelectMode={(m) => {
+            sfx.toggle();
+            setSelectedMode(m);
+          }}
           onResume={resumeSavedRun}
           onStart={startRun}
           onOpenShipShowcase={openShipShowcase}
@@ -475,8 +499,18 @@ export const App: React.FC = () => {
           setState((prev) => (prev ? toggleBloodPact(prev) : prev));
         }}
         onRoll={() => setState((prev) => (prev ? rollCombat(prev) : prev))}
-        onReroll={(src) => setState((prev) => (prev ? rerollCombat(prev, src) : prev))}
+        onReroll={(src, dieIdx) =>
+          setState((prev) => (prev ? rerollCombat(prev, src, undefined, dieIdx) : prev))
+        }
         onAcceptResult={() => setState((prev) => (prev ? acceptCombatResult(prev) : prev))}
+        onAdvanceGauntlet={() => {
+          sfx.toggle();
+          setState((prev) => (prev ? advanceGauntletStage(prev) : prev));
+        }}
+        onRetryGauntlet={() => {
+          sfx.toggle();
+          setState((prev) => (prev ? retryGauntletStage(prev) : prev));
+        }}
         onClose={() => setState((prev) => (prev ? closeCombat(prev) : prev))}
       />
 
@@ -516,8 +550,8 @@ export const App: React.FC = () => {
           sfx.toggle();
           setInspectMode(true);
         }}
-        onRetrySeed={() => startRun(state.seed)}
-        onPlayAgain={() => startRun()}
+        onRetrySeed={() => startRun(state.seed, state.diceMode)}
+        onPlayAgain={() => startRun(undefined, state.diceMode)}
         onMenu={returnToMenu}
       />
     </div>

@@ -1,5 +1,6 @@
 import type {
   ChestRewardBundle,
+  DiceMode,
   LootDrop,
   Monster,
   MonsterKind,
@@ -25,15 +26,15 @@ export const SKILL_DEFS: Record<SkillId, SkillDef> = {
   twin_strike: {
     id: 'twin_strike',
     name: 'Twin-Linked Fire',
-    shortDesc: 'Doubles +2 PWR',
-    desc: 'Whenever both dice show the same number, add +2 Ship Power.',
+    shortDesc: 'Doubles +4 PWR & +1 Hull',
+    desc: 'Doubles add +4 Ship Power and repair +1 Hull on Victory.',
     color: '#fb923c',
   },
   high_roller: {
     id: 'high_roller',
     name: 'Targeting Matrix',
-    shortDesc: 'Each 6 adds +1 PWR',
-    desc: 'Every die that lands on 6 adds +1 Ship Power to your roll.',
+    shortDesc: 'Each 5 or 6 adds +1 PWR',
+    desc: 'Every die rolling 5 or 6 adds +1 Ship Power to your roll.',
     color: '#a3e635',
   },
   loaded_die: {
@@ -54,7 +55,7 @@ export const SKILL_DEFS: Record<SkillId, SkillDef> = {
     id: 'shadowstep',
     name: 'Cloaking Drive',
     shortDesc: 'Slip past threats',
-    desc: 'Phase-scan past adjacent threats and slip through Xnyx patrols and hazards to safe stars beyond.',
+    desc: 'Phase-scan past adjacent threats and slip past patrols & hazards (blocked by Pathkeepers).',
     color: '#34d399',
   },
   spellweave: {
@@ -67,22 +68,22 @@ export const SKILL_DEFS: Record<SkillId, SkillDef> = {
   tough_hide: {
     id: 'tough_hide',
     name: 'Reinforced Bulkheads',
-    shortDesc: '+1 Max Hull & repair 2',
-    desc: 'Permanently gain +1 Max Hull and immediately repair +2 Hull.',
+    shortDesc: '+2 Max Hull & repair 2',
+    desc: 'Permanently gain +2 Max Hull (5 → 7) and immediately repair +2 Hull.',
     color: '#f472b6',
   },
   second_wind: {
     id: 'second_wind',
-    name: 'Emergency Reroute',
-    shortDesc: 'Reroll 1× per encounter',
-    desc: 'Once per encounter, reroll both dice after a Stalemate or Defeat.',
+    name: 'Precision Reroute',
+    shortDesc: 'Reroll 1 die (1×/star)',
+    desc: 'Once per star, tap either die after a Stalemate or Defeat to reroll just that die.',
     color: '#60a5fa',
   },
   hazard_shielding: {
     id: 'hazard_shielding',
     name: 'Hazard Shielding',
     shortDesc: '0 Hull dmg vs Hazards',
-    desc: 'Defeats against Cosmic Hazards (Ion Storm, Radiation Belt, Gravity Shear) deal 0 Hull damage.',
+    desc: 'Defeats against Cosmic Hazards (including Harvester Stage 2) deal 0 Hull damage.',
     color: '#38bdf8',
   },
 };
@@ -190,8 +191,8 @@ export const TRINKET_DEFS: Record<TrinketId, TrinketDef> = {
   dragonbane: {
     id: 'dragonbane',
     name: 'Breach Amplifier',
-    shortDesc: '+2 PWR vs Str 10+',
-    desc: 'Gain +2 Ship Power against Strength 10+ threats and the Schwarzschild Harvester.',
+    shortDesc: '+2 PWR vs Str 12+',
+    desc: 'Gain +2 Ship Power against Strength 12+ threats and Harvester Stages 2–3.',
     color: '#f43f5e',
   },
   golden_compass: {
@@ -211,6 +212,237 @@ export const TRINKET_DEFS: Record<TrinketId, TrinketDef> = {
 };
 
 export const ALL_TRINKET_IDS: TrinketId[] = Object.keys(TRINKET_DEFS) as TrinketId[];
+
+export const COMBAT_TRINKET_IDS: TrinketId[] = ['vampire_fang', 'iron_buckler', 'dragonbane'];
+export const UTILITY_TRINKET_IDS: TrinketId[] = ['scouts_lantern', 'golden_compass', 'merchant_charm'];
+
+export interface DieSpec {
+  sides: 4 | 6 | 8 | 10 | 12;
+  flat: number;
+  style: 'base' | 'steady' | 'volatile';
+  label: string;
+  rangeLabel: string;
+  mean: number;
+  color: string;
+}
+
+export const BASE_D6_SPEC: DieSpec = {
+  sides: 6,
+  flat: 0,
+  style: 'base',
+  label: 'd6',
+  rangeLabel: '1–6',
+  mean: 3.5,
+  color: '#38bdf8',
+};
+
+/**
+ * Variant B Dice Bays mapping (equal-mean Steady vs Volatile polyhedral bays):
+ *   Tier 1 (mean 4.5): Ion Thruster = d4+2 (3–6) | Pulse Turret = d8 (1–8)
+ *   Tier 2 (mean 5.5): Plasma Coil  = d6+2 (3–8) | Phase Cannon = d10 (1–10)
+ *   Tier 3 (mean 6.5): Aegis Array  = d6+3 (4–9) | Nova Lance   = d12 (1–12)
+ */
+export function getWeaponDieSpec(weapon: Pick<Weapon, 'name' | 'tier'>): DieSpec {
+  const isSteady =
+    weapon.name === 'Ion Thruster' ||
+    weapon.name === 'Plasma Coil' ||
+    weapon.name === 'Aegis Array';
+  if (!isSteady) {
+    if (weapon.tier === 1) {
+      return {
+        sides: 8,
+        flat: 0,
+        style: 'volatile',
+        label: 'd8',
+        rangeLabel: '1–8',
+        mean: 4.5,
+        color: '#fb923c',
+      };
+    }
+    if (weapon.tier === 2) {
+      return {
+        sides: 10,
+        flat: 0,
+        style: 'volatile',
+        label: 'd10',
+        rangeLabel: '1–10',
+        mean: 5.5,
+        color: '#f472b6',
+      };
+    }
+    return {
+      sides: 12,
+      flat: 0,
+      style: 'volatile',
+      label: 'd12',
+      rangeLabel: '1–12',
+      mean: 6.5,
+      color: '#fb7185',
+    };
+  }
+  if (weapon.tier === 1) {
+    return {
+      sides: 4,
+      flat: 2,
+      style: 'steady',
+      label: 'd4+2',
+      rangeLabel: '3–6',
+      mean: 4.5,
+      color: '#2dd4bf',
+    };
+  }
+  if (weapon.tier === 2) {
+    return {
+      sides: 6,
+      flat: 2,
+      style: 'steady',
+      label: 'd6+2',
+      rangeLabel: '3–8',
+      mean: 5.5,
+      color: '#34d399',
+    };
+  }
+  return {
+    sides: 6,
+    flat: 3,
+    style: 'steady',
+    label: 'd6+3',
+    rangeLabel: '4–9',
+    mean: 6.5,
+    color: '#38bdf8',
+  };
+}
+
+export function getShipDiceSpecs(
+  weapons: readonly Weapon[],
+  diceMode: DiceMode = 'classic'
+): [DieSpec, DieSpec] {
+  if (diceMode !== 'dice_bays') return [BASE_D6_SPEC, BASE_D6_SPEC];
+  return [
+    weapons[0] ? getWeaponDieSpec(weapons[0]) : BASE_D6_SPEC,
+    weapons[1] ? getWeaponDieSpec(weapons[1]) : BASE_D6_SPEC,
+  ];
+}
+
+/**
+ * Generalized Targeting Matrix high-face check (top ~1/3 of any die):
+ * d4: 4 | d6: 5–6 | d8: 7–8 | d10: 8–10 | d12: 9–12.
+ */
+export function isTargetingMatrixHighFace(face: number, sides: number): boolean {
+  return face > Math.floor((sides * 2) / 3);
+}
+
+export function formatWeaponStat(
+  weapon: Pick<Weapon, 'name' | 'atk' | 'tier'>,
+  diceMode: DiceMode = 'classic'
+): string {
+  if (diceMode === 'dice_bays') {
+    const spec = getWeaponDieSpec(weapon);
+    return `${spec.label} (${spec.style === 'steady' ? 'Steady' : 'Volatile'} ${spec.rangeLabel})`;
+  }
+  return `+${weapon.atk}`;
+}
+
+export function formatWeaponShort(
+  weapon: Pick<Weapon, 'name' | 'atk' | 'tier'>,
+  diceMode: DiceMode = 'classic'
+): string {
+  return diceMode === 'dice_bays' ? getWeaponDieSpec(weapon).label : `+${weapon.atk}`;
+}
+
+export interface HarvesterStageDef {
+  stage: 0 | 1 | 2;
+  name: string;
+  shortName: string;
+  baseStrength: number;
+  damage: number;
+  isHazard: boolean;
+  subtitle: string;
+}
+
+export const HARVESTER_STAGES: readonly [HarvesterStageDef, HarvesterStageDef, HarvesterStageDef] = [
+  {
+    stage: 0,
+    name: 'Outer Sensor Array',
+    shortName: 'Sensor Array',
+    baseStrength: 11,
+    damage: 1,
+    isHazard: false,
+    subtitle: 'Stage 1/3 · Xnyx Perimeter',
+  },
+  {
+    stage: 1,
+    name: 'Accretion Shear',
+    shortName: 'Accretion Shear',
+    baseStrength: 13,
+    damage: 2,
+    isHazard: true,
+    subtitle: 'Stage 2/3 · Cosmic Hazard (Brute-Forceable)',
+  },
+  {
+    stage: 2,
+    name: 'Singularity Aperture',
+    shortName: 'Aperture',
+    baseStrength: 15,
+    damage: 2,
+    isHazard: false,
+    subtitle: 'Stage 3/3 · Event Horizon Breach',
+  },
+];
+
+export interface MonsterTraitDef {
+  id: 'heavy_hull' | 'ecm_dampener' | 'interdiction';
+  name: string;
+  shortLabel: string;
+  desc: string;
+  color: string;
+}
+
+export function getMonsterTrait(kind: MonsterKind): MonsterTraitDef | null {
+  switch (kind) {
+    case 'orc':
+      return {
+        id: 'heavy_hull',
+        name: 'Heavy Hull',
+        shortLabel: 'Heavy Hull',
+        desc: 'Stalemates deal 1 Hull damage (unless Edge Calibration wins ties).',
+        color: '#fb923c',
+      };
+    case 'shadow_knight':
+      return {
+        id: 'ecm_dampener',
+        name: 'ECM Dampener',
+        shortLabel: 'ECM',
+        desc: 'Blocks +PWR combat consumables (Probability Core & Reactor Bleed still work).',
+        color: '#c084fc',
+      };
+    case 'jailer':
+      return {
+        id: 'interdiction',
+        name: 'Interdiction',
+        shortLabel: 'Interdictor',
+        desc: 'Blocks Cloaking Drive — cannot be slipped past while active.',
+        color: '#facc15',
+      };
+    default:
+      return null;
+  }
+}
+
+export function getHarvesterStageStrength(stage: 0 | 1 | 2, severedTethers: number): number {
+  const base = HARVESTER_STAGES[stage].baseStrength;
+  if (stage === 2) {
+    return Math.max(11, base - Math.min(2, Math.max(0, severedTethers)));
+  }
+  return base;
+}
+
+export function getEffectiveMonsterStrength(
+  monster: Pick<Monster, 'strength' | 'targetLock'>
+): number {
+  const lock = Math.min(2, Math.max(0, monster.targetLock ?? 0));
+  return Math.max(1, monster.strength - lock);
+}
 
 const WEAPON_NAMES: Record<1 | 2 | 3, string[]> = {
   1: ['Pulse Turret', 'Ion Thruster'],
@@ -242,10 +474,10 @@ export const MONSTER_TEMPLATES: Record<
   gravity_shear: { name: 'Gravity Shear', strength: 12, damage: 2, isBoss: false, isHazard: true },
   boss: {
     name: 'Schwarzschild Harvester',
-    strength: 16,
-    damage: 2,
+    strength: HARVESTER_STAGES[0].baseStrength,
+    damage: HARVESTER_STAGES[0].damage,
     isBoss: true,
-    isHazard: false,
+    isHazard: HARVESTER_STAGES[0].isHazard,
   },
 };
 
@@ -339,12 +571,14 @@ export function createChestBundle(rng: Rng, nextId: () => string): ChestRewardBu
   };
 }
 
-export function describeLoot(loot: LootDrop): string {
+export function describeLoot(loot: LootDrop, diceMode: DiceMode = 'classic'): string {
   switch (loot.type) {
-    case 'weapon':
+    case 'weapon': {
+      const tag = formatWeaponShort(loot.weapon, diceMode);
       return loot.treasure
-        ? `${loot.weapon.name} (+${loot.weapon.atk}) + ${loot.treasure}◆`
-        : `${loot.weapon.name} (+${loot.weapon.atk})`;
+        ? `${loot.weapon.name} (${tag}) + ${loot.treasure}◆`
+        : `${loot.weapon.name} (${tag})`;
+    }
     case 'scroll': {
       const def = SCROLL_DEFS[loot.scroll.kind];
       return loot.treasure
@@ -356,6 +590,16 @@ export function describeLoot(loot: LootDrop): string {
     case 'treasure':
       return `${loot.amount}◆ Salvage`;
   }
+}
+
+export function describeChestBundle(
+  bundle: ChestRewardBundle,
+  diceMode: DiceMode = 'classic'
+): string {
+  if (bundle.weapon) {
+    return `${bundle.weapon.name} (${formatWeaponStat(bundle.weapon, diceMode)}) + ${bundle.treasure}◆`;
+  }
+  return bundle.label;
 }
 
 export type LootCategoryKind = 'module' | 'key' | 'consumable' | 'boss' | 'salvage';
@@ -383,4 +627,4 @@ export const CHEST_SCORE_BONUS = 50;
 export const UNUSED_FOUNTAIN_BONUS = 75;
 export const REMAINING_HP_BONUS = 25;
 export const BOSS_SCORE_BONUS = 500;
-export const UNVISITED_ROOM_BONUS = 35;
+export const UNVISITED_ROOM_BONUS = 55;

@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { SCROLL_DEFS, SKILL_DEFS, TRINKET_DEFS } from '../game/content';
+import {
+  SCROLL_DEFS,
+  SKILL_DEFS,
+  TRINKET_DEFS,
+  formatWeaponStat,
+  getShipDiceSpecs,
+} from '../game/content';
 import { getWeaponsAtk } from '../game/odds';
 import type { GameState } from '../game/types';
 import { AdventurerIcon, KeyIcon, ScrollIcon, SwordIcon } from './Icons';
@@ -17,6 +23,10 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({
 }) => {
   const [tip, setTip] = useState<string | null>(null);
   const atk = getWeaponsAtk(state.weapons);
+  const isDiceBays = state.diceMode === 'dice_bays';
+  const [die0, die1] = getShipDiceSpecs(state.weapons, state.diceMode);
+  const minDice = 2 + die0.flat + die1.flat;
+  const maxDice = die0.sides + die1.sides + die0.flat + die1.flat;
 
   // Auto-dismiss stale tooltips when entering combat, jumping stars, or changing loadout
   useEffect(() => {
@@ -54,14 +64,46 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({
             <AdventurerIcon size={23} />
           </div>
           <div style={{ textAlign: 'left' }}>
-            <div className="hero-chip-atk">+{atk}</div>
-            <div className="hero-chip-sub">PWR</div>
+            <div className="hero-chip-atk">
+              {isDiceBays ? `${minDice}–${maxDice}` : `+${atk}`}
+            </div>
+            <div className="hero-chip-sub">{isDiceBays ? 'DICE' : 'PWR'}</div>
           </div>
         </button>
 
         <div className="slots-group">
           {[0, 1].map((idx) => {
             const w = state.weapons[idx];
+            const spec = idx === 0 ? die0 : die1;
+            if (isDiceBays) {
+              return (
+                <button
+                  key={`w_${idx}`}
+                  className={`slot-box dice-bay ${w ? 'filled' : ''}`}
+                  style={
+                    w
+                      ? {
+                          borderColor: `${spec.color}88`,
+                          background: `${spec.color}1a`,
+                          color: spec.color,
+                        }
+                      : undefined
+                  }
+                  onClick={() =>
+                    showTip(
+                      w
+                        ? `${w.name} · ${formatWeaponStat(w, 'dice_bays')} (avg ${spec.mean.toFixed(1)})`
+                        : 'Base Voidhawk Bay · d6 (1–6, avg 3.5)'
+                    )
+                  }
+                  aria-label={w ? `${w.name} ${spec.label}` : 'Base bay d6'}
+                >
+                  <span style={{ fontSize: spec.label.length > 3 ? 11 : 12.5, fontWeight: 900 }}>
+                    {spec.label}
+                  </span>
+                </button>
+              );
+            }
             return (
               <button
                 key={`w_${idx}`}

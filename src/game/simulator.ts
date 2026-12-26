@@ -1,8 +1,10 @@
 import { SCROLL_DEFS } from './content';
 import {
   acceptCombatResult,
+  advanceGauntletStage,
   chooseBookSkill,
   closeCombat,
+  countSeveredTethers,
   createInitialState,
   drinkFountain,
   equipOrSwapLoot,
@@ -15,6 +17,7 @@ import {
   openCombat,
   pickUpFloorLoot,
   rerollCombat,
+  retryGauntletStage,
   rollCombat,
   salvageFloorLoot,
   salvageLoot,
@@ -25,7 +28,7 @@ import {
   warpThroughPortal,
 } from './engine';
 import { getBanishableMonsterKeys, getReachableMap, getWormholeTarget } from './movement';
-import { calculateCombatOdds, getWeaponsAtk } from './odds';
+import { calculateCombatOdds, getWeaponsAtk, isEcmBlockedMonster } from './odds';
 import { mulberry32, type Rng } from './rng';
 import {
   DIR_OFFSET,
@@ -127,6 +130,7 @@ export interface SimRunResult {
   roomsToBossSpot: number | null;
   bossSpotted: boolean;
   bossFought: boolean;
+  tethersSevered: number;
   deathCause: DeathCause;
   chestsOpened: number;
   fountainsUsed: number;
@@ -157,6 +161,7 @@ export interface SimBatchSummary {
   avgRoomsToBossSpot: number;
   bossFoughtPct: number;
   bossKillRateWhenFought: number;
+  avgTethersSevered: number;
   avgChestsOpened: number;
   avgFountainsUsed: number;
   avgMonstersSlain: number;
@@ -262,42 +267,70 @@ function resolveOpenModal(state: GameState): GameState {
   return state;
 }
 
-function executeCombat(
-  state: GameState,
-  monsterKey: TileKey,
-  useAllBuffs: boolean,
-  combatRng: Rng
-): { state: GameState; deathCause: DeathCause } {
-  let next = openCombat(state, monsterKey);
-  if (!next.combat) return { state, deathCause: 'none' };
-  const monster = next.tiles[monsterKey].monster!;
-  const mKind = monster.kind;
+function prepareCombatBuffs(state: GameState, useAllBuffs: boolean): GameState {
+  let next = state;
+  if (!next.combat || next.combat.phase !== 'preview') return next;
+  const mTile = next.tiles[next.combat.monsterKey];
+  const monster = mTile?.monster;
+  if (!monster) return next;
 
-  if (useAllBuffs || monster.strength >= 10) {
+  // Never waste combat buffs on a Cosmic Hazard when Hazard Shielding makes it 0-Hull-risk
+  const zeroRiskHazard = monster.isHazard && next.skills.includes('hazard_shielding');
+  if (zeroRiskHazard) return next;
+
+  const isBoss = monster.isBoss;
+  const ecmBlocked = isEcmBlockedMonster(monster);
+  const baseOdds = calculateCombatOdds({
+    monster,
+    weapons: next.weapons,
+    selectedScrolls: [],
+    skills: next.skills,
+    trinkets: next.trinkets,
+    bloodPact: false,
+    secondWindUsed: Boolean(mTile.precisionRerollUsed),
+  });
+
+  // Max 1 +PWR consumable per roll; save biggest surge for Stage 3 Aperture when possible
+  if (!ecmBlocked && (useAllBuffs || monster.strength >= 10)) {
     const damageScrolls = next.scrolls
       .filter((s) => Boolean(SCROLL_DEFS[s.kind].bonus))
       .sort((a, b) => (SCROLL_DEFS[b.kind].bonus ?? 0) - (SCROLL_DEFS[a.kind].bonus ?? 0));
-    for (const sc of damageScrolls) {
-      const selected = next.scrolls.filter((s) => next.combat!.selectedScrollIds.includes(s.id));
-      const curOdds = calculateCombatOdds({
-        monster,
-        weapons: next.weapons,
-        selectedScrolls: selected,
-        skills: next.skills,
-        trinkets: next.trinkets,
-        bloodPact: next.combat!.bloodPact,
-      });
-      if (curOdds.winPct >= 88 && !monster.isBoss) break;
-      next = toggleCombatScroll(next, sc.id);
-    }
 
-    const charms = next.scrolls.filter((s) => s.kind === 'charm');
-    if ((monster.isBoss || monster.strength >= 12) && charms.length > 0) {
-      next = toggleCombatScroll(next, charms[0].id);
+    if (damageScrolls.length > 0) {
+      if (isBoss && next.bossStage === 0) {
+        // Stage 1 (Str 11): only use a weaker boost if odds < 70%, saving strongest for Stage 3
+        if (baseOdds.winPct < 70) {
+          const chosen = damageScrolls[damageScrolls.length - 1];
+          next = toggleCombatScroll(next, chosen.id);
+        }
+      } else if (isBoss && next.bossStage === 1) {
+        // Stage 2 (Str 13 Hazard): use boost if hp <= 3 or we have 2+ boosts, else save best for Stage 3
+        if (baseOdds.winPct < 75 && (next.hp <= 3 || damageScrolls.length >= 2)) {
+          const chosen =
+            damageScrolls.length >= 2 ? damageScrolls[1] : damageScrolls[0];
+          next = toggleCombatScroll(next, chosen.id);
+        }
+      } else if (isBoss && next.bossStage === 2) {
+        // Stage 3 (Singularity Aperture): always fire strongest boost!
+        next = toggleCombatScroll(next, damageScrolls[0].id);
+      } else if (baseOdds.winPct < 82) {
+        next = toggleCombatScroll(next, damageScrolls[0].id);
+      }
     }
   }
 
-  if (next.skills.includes('blood_pact') && next.hp >= (monster.isBoss ? 3 : 2)) {
+  // Toggle Probability Core on tough fights / Harvester Stages 2-3
+  const charms = next.scrolls.filter((s) => s.kind === 'charm');
+  if (
+    charms.length > 0 &&
+    ((isBoss && (next.bossStage === 2 || (next.bossStage === 1 && next.hp <= 3) || charms.length >= 2)) ||
+      (!isBoss && monster.strength >= 12 && baseOdds.winPct < 75))
+  ) {
+    next = toggleCombatScroll(next, charms[0].id);
+  }
+
+  // Toggle Reactor Bleed when helpful and safe
+  if (next.skills.includes('blood_pact') && next.hp >= (isBoss ? 3 : 2)) {
     const selected = next.scrolls.filter((s) => next.combat!.selectedScrollIds.includes(s.id));
     const curOdds = calculateCombatOdds({
       monster,
@@ -306,27 +339,82 @@ function executeCombat(
       skills: next.skills,
       trinkets: next.trinkets,
       bloodPact: false,
+      secondWindUsed: Boolean(mTile.precisionRerollUsed),
     });
-    if (curOdds.winPct < 80) {
+    if (curOdds.winPct < 78) {
       next = toggleBloodPact(next);
     }
   }
 
-  next = rollCombat(next, combatRng);
+  return next;
+}
 
-  let rerollGuard = 0;
-  while (next.combat?.phase === 'await_reroll' && rerollGuard < 6) {
-    rerollGuard += 1;
-    const c = next.combat;
-    if (next.skills.includes('second_wind') && !c.secondWindUsed) {
-      next = rerollCombat(next, 'second_wind', combatRng);
-    } else if (
-      c.selectedScrollIds.some((id) => next.scrolls.find((s) => s.id === id)?.kind === 'charm')
-    ) {
-      next = rerollCombat(next, 'charm', combatRng);
-    } else {
-      next = acceptCombatResult(next);
+function executeCombat(
+  state: GameState,
+  monsterKey: TileKey,
+  useAllBuffs: boolean,
+  combatRng: Rng
+): { state: GameState; deathCause: DeathCause } {
+  let next = openCombat(state, monsterKey);
+  if (!next.combat) return { state, deathCause: 'none' };
+  const mKind = next.tiles[monsterKey].monster!.kind;
+
+  let stageGuard = 0;
+  while (next.combat && next.phase === 'playing' && stageGuard < 14) {
+    stageGuard += 1;
+    next = prepareCombatBuffs(next, useAllBuffs);
+    next = rollCombat(next, combatRng);
+
+    let rerollGuard = 0;
+    while (next.combat?.phase === 'await_reroll' && rerollGuard < 6) {
+      rerollGuard += 1;
+      const c = next.combat;
+      const mTile = next.tiles[c.monsterKey];
+      const monster = mTile?.monster;
+      const zeroRiskHazard = Boolean(monster?.isHazard && next.skills.includes('hazard_shielding'));
+      if (zeroRiskHazard) {
+        next = acceptCombatResult(next);
+        break;
+      }
+      if (next.skills.includes('second_wind') && !c.secondWindUsed && !mTile?.precisionRerollUsed) {
+        next = rerollCombat(next, 'second_wind', combatRng);
+      } else if (
+        c.selectedScrollIds.some((id) => next.scrolls.find((s) => s.id === id)?.kind === 'charm')
+      ) {
+        next = rerollCombat(next, 'charm', combatRng);
+      } else {
+        next = acceptCombatResult(next);
+      }
     }
+
+    // Committed 3-Stage Harvester Gauntlet: press through in one go unless retreating to heal & restart
+    if (next.phase === 'playing' && next.combat?.phase === 'resolved') {
+      const m = next.tiles[next.combat.monsterKey]?.monster;
+      if (m?.isBoss && m.alive) {
+        const canHealNow =
+          next.scrolls.some((s) => s.kind === 'mend') ||
+          Object.values(next.tiles).some((t) => t.revealed && t.fountain?.active);
+        const stageCleared =
+          next.combat.gauntletStageCleared === 0 || next.combat.gauntletStageCleared === 1;
+
+        // Only retreat (which resets to Stage 1!) if critically low on Hull AND a heal is available,
+        // and not already standing at Stage 3 with a reasonable shot
+        if (next.hp <= 2 && canHealNow && next.bossStage < 2) {
+          break;
+        }
+        if (stageCleared) {
+          next = advanceGauntletStage(next);
+          continue;
+        }
+        // Non-fatal tie/block/breach inside committed Gauntlet: stay on the stage and press on!
+        if (next.hp > 2 || !canHealNow || next.bossStage === 2) {
+          next = retryGauntletStage(next);
+          continue;
+        }
+      }
+    }
+
+    break;
   }
 
   const deathCause: DeathCause =
@@ -457,23 +545,48 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
       }
     }
 
-    // 6. Challenge revealed Boss if ready
+    // 5b. Fly onto any unguarded unsevered Core Accretion Tether (e.g., after Subspace Jammer)
+    const freeTetherKey = safeKeys.find(
+      (k) => k !== state.heroKey && state.tiles[k].tether && !state.tiles[k].tether!.severed
+    );
+    if (freeTetherKey) {
+      state = moveToSafeTile(state, freeTetherKey);
+      continue;
+    }
+
+    // 6. Challenge revealed Harvester Gauntlet if ready (respecting 1 +PWR boost cap)
     if (monsterKeys.includes(state.bossKey)) {
-      const boss = state.tiles[state.bossKey].monster!;
-      const buffs = state.scrolls.filter(
-        (s) => Boolean(SCROLL_DEFS[s.kind].bonus) || s.kind === 'charm'
-      );
+      const bossTile = state.tiles[state.bossKey];
+      const boss = bossTile.monster!;
+      const bestBoost = state.scrolls
+        .filter((s) => Boolean(SCROLL_DEFS[s.kind].bonus))
+        .sort((a, b) => (SCROLL_DEFS[b.kind].bonus ?? 0) - (SCROLL_DEFS[a.kind].bonus ?? 0))[0];
+      const charm = state.scrolls.find((s) => s.kind === 'charm');
+      const previewBuffs = [bestBoost, charm].filter((x): x is NonNullable<typeof x> => Boolean(x));
       const bossOdds = calculateCombatOdds({
         monster: boss,
         weapons: state.weapons,
-        selectedScrolls: buffs,
+        selectedScrolls: previewBuffs,
         skills: state.skills,
         trinkets: state.trinkets,
         bloodPact: state.skills.includes('blood_pact') && state.hp >= 3,
+        secondWindUsed: Boolean(bossTile.precisionRerollUsed),
       });
+      const stage2Safe =
+        state.bossStage === 1 && (state.skills.includes('hazard_shielding') || state.hp >= 4);
+      const { severed } = countSeveredTethers(state.tiles);
+      const cautiousWantsTether =
+        profile === 'cautious' &&
+        state.bossStage === 0 &&
+        severed < 2 &&
+        monsterKeys.some((k) => state.tiles[k].tether && !state.tiles[k].tether!.severed);
       const rushEarlyGo =
         profile === 'rush' && state.hp >= 3 && currentAtk >= 4 && bossOdds.winPct >= 30;
-      if (bossOdds.winPct >= cfg.bossThreshold - relaxBonus || rushEarlyGo) {
+      const enoughForStage =
+        state.bossStage === 0
+          ? currentAtk >= (profile === 'rush' ? 4 : 5) && bossOdds.winPct >= cfg.bossThreshold - relaxBonus
+          : stage2Safe || bossOdds.winPct >= cfg.bossThreshold - relaxBonus;
+      if (!cautiousWantsTether && (enoughForStage || rushEarlyGo)) {
         bossFought = true;
         const res = executeCombat(state, state.bossKey, true, combatRng);
         state = res.state;
@@ -695,7 +808,8 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     const fightCandidates = monsterKeys
       .filter((k) => k !== state.bossKey)
       .map((k) => {
-        const m = state.tiles[k].monster!;
+        const t = state.tiles[k];
+        const m = t.monster!;
         const odds = calculateCombatOdds({
           monster: m,
           weapons: state.weapons,
@@ -703,15 +817,20 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
           skills: state.skills,
           trinkets: state.trinkets,
           bloodPact: false,
+          secondWindUsed: Boolean(t.precisionRerollUsed),
         });
         let value = odds.winPct;
         // Hazard Shielding makes Cosmic Hazards zero-Hull-risk!
         if (m.isHazard && state.skills.includes('hazard_shielding')) value = Math.max(value, 85);
         if (profile !== 'cautious') {
-          value += ZONE_RANK[state.tiles[k].zone] * 10;
+          value += ZONE_RANK[t.zone] * 10;
           if (hasUnrevealedDoor(state, k)) value += 8;
         }
         if (m.kind === 'jailer' && state.keys === 0 && cfg.preferChests) value += 12;
+        // Cautious & Balanced prioritize revealed Core Accretion Tethers to weaken Aperture
+        if (t.tether && !t.tether.severed && profile !== 'rush') {
+          value += profile === 'cautious' ? 22 : 12;
+        }
         return { key: k, winPct: m.isHazard && state.skills.includes('hazard_shielding') ? 100 : odds.winPct, value };
       })
       .sort((a, b) => b.value - a.value);
@@ -778,6 +897,7 @@ export function simulateRun(seed: number, profile: BotProfile): SimRunResult {
     roomsToBossSpot,
     bossSpotted,
     bossFought,
+    tethersSevered: countSeveredTethers(state.tiles).severed,
     deathCause,
     chestsOpened: state.stats.chestsOpened,
     fountainsUsed: state.stats.fountainsUsed,
@@ -845,6 +965,7 @@ export function runSimulationBatch(seeds: number[], profile: BotProfile): SimBat
     bossFoughtPct: results.length > 0 ? bossFoughtList.length / results.length : 0,
     bossKillRateWhenFought:
       bossFoughtList.length > 0 ? winsList.length / bossFoughtList.length : 0,
+    avgTethersSevered: avg(results.map((r) => r.tethersSevered)),
     avgChestsOpened: avg(results.map((r) => r.chestsOpened)),
     avgFountainsUsed: avg(results.map((r) => r.fountainsUsed)),
     avgMonstersSlain: avg(results.map((r) => r.monstersSlain)),
