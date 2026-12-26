@@ -541,3 +541,134 @@ describe('describeLootCategory non-spoiler labels', () => {
     }
   });
 });
+
+describe('Phase 1 engine fixes (Hazard Tie, Cloaking Drive, Subspace Beacon, Proc telemetry)', () => {
+  it('slipstreams through Cosmic Hazards on Tie with 0 Hull damage and recovers the drop', () => {
+    let state = createInitialState(10001);
+    const hazardKey = (Object.keys(state.tiles) as TileKey[]).find(
+      (k) => state.tiles[k].monster?.kind === 'spider'
+    )!;
+    const approachKey = computeRevealedTiles(state.tiles, hazardKey, 1).find(
+      (k) => k !== hazardKey
+    )!;
+    state.tiles[approachKey].revealed = true;
+    state.tiles[approachKey].visited = true;
+    state.tiles[approachKey].monster = undefined;
+    state.tiles[hazardKey].revealed = true;
+    state.heroKey = approachKey;
+    state.weapons = [];
+    state.skills = ['second_wind']; // Should NOT pause on await_reroll for clean hazard tie
+
+    const startHp = state.hp;
+    const prevScrolls = state.scrolls.length;
+    state = openCombat(state, hazardKey);
+    // Ion Storm is Str 6; roll 3 + 3 = 6 (exact Tie)
+    state = rollCombat(state, fixedRng(dieVal(3), dieVal(3)));
+    expect(state.combat?.phase).toBe('resolved');
+    expect(state.combat?.outcome).toBe('tie');
+    expect(state.combat?.pushedThrough).toBe(true);
+    expect(state.combat?.hazardTiePush).toBe(true);
+    expect(state.hp).toBe(startHp);
+    expect(state.heroKey).toBe(hazardKey);
+    expect(state.tiles[hazardKey].monster?.alive).toBe(false);
+
+    state = closeCombat(state);
+    expect(state.scrolls.length + state.tiles[hazardKey].floorLoot.length).toBe(prevScrolls + 1);
+  });
+
+  it('allows Cloaking Drive to phase-scan past an adjacent living threat into safe stars beyond', () => {
+    let state = createInitialState(10001);
+    // Find a living threat adjacent to Start (0,0) that leads to an unrevealed safe star
+    const startKey = state.heroKey;
+    let blockerKey: TileKey | null = null;
+    let beyondKey: TileKey | null = null;
+    for (const dir of DIRECTIONS) {
+      if (!state.tiles[startKey].doors[dir]) continue;
+      const nk = toTileKey(DIR_OFFSET[dir].x, DIR_OFFSET[dir].y);
+      const nt = state.tiles[nk];
+      if (!nt?.monster?.alive) continue;
+      for (const dir2 of DIRECTIONS) {
+        if (!nt.doors[dir2]) continue;
+        const bk = toTileKey(nt.x + DIR_OFFSET[dir2].x, nt.y + DIR_OFFSET[dir2].y);
+        if (bk === startKey || !state.tiles[bk]) continue;
+        if (!state.tiles[bk].revealed) {
+          blockerKey = nk;
+          beyondKey = bk;
+          state.tiles[bk].monster = undefined;
+          break;
+        }
+      }
+      if (blockerKey && beyondKey) break;
+    }
+    expect(blockerKey).not.toBeNull();
+    expect(beyondKey).not.toBeNull();
+
+    // Without Cloaking Drive, beyondKey is not revealed or reachable
+    expect(state.tiles[beyondKey!].revealed).toBe(false);
+    expect(getReachableMap(state).safePaths[beyondKey!]).toBeUndefined();
+
+    // Grant Cloaking Drive via a Monolith on startKey
+    state.tiles[startKey].book = { read: false, category: 'support', options: ['shadowstep', 'tough_hide', 'spellweave'] };
+    state = openBookModal(state);
+    state = chooseBookSkill(state, 'shadowstep');
+
+    // Now beyondKey is phase-scanned and directly reachable through the living threat!
+    expect(state.tiles[beyondKey!].revealed).toBe(true);
+    const reachable = getReachableMap(state);
+    expect(reachable.safePaths[beyondKey!]).toEqual([startKey, blockerKey, beyondKey]);
+  });
+
+  it('tracks Stabilized Thrusters rerolls and Edge Calibration tie conversions', () => {
+    let state = createInitialState(10002);
+    const targetKey = (Object.keys(state.tiles) as TileKey[]).find(
+      (k) => state.tiles[k].monster?.kind === 'rat'
+    )!;
+    const adjKey = computeRevealedTiles(state.tiles, targetKey, 1).find((k) => k !== targetKey)!;
+    state.tiles[adjKey].revealed = true;
+    state.tiles[adjKey].visited = true;
+    state.tiles[adjKey].monster = undefined;
+    state.tiles[targetKey].revealed = true;
+    state.heroKey = adjKey;
+    state.weapons = [];
+    state.skills = ['reroll_ones', 'loaded_die'];
+
+    state = openCombat(state, targetKey);
+    // Die 1 rolls 1 -> rerolls to 2; Die 2 rolls 3 => 2 + 3 = 5 == Drone Str 5 -> Edge Calibration win!
+    state = rollCombat(state, fixedRng(dieVal(1), dieVal(2), dieVal(3)));
+    expect(state.combat?.outcome).toBe('win');
+    expect(state.combat?.dice).toEqual([2, 3]);
+    expect(state.combat?.thrusterRerolls).toEqual([{ index: 0, from: 1, to: 2 }]);
+    expect(state.combat?.edgeCalibrationTriggered).toBe(true);
+  });
+
+  it('keeps remote Subspace Beacon reveals as loneTerminus beacons without leaking mystery neighbors', () => {
+    let state = createInitialState(10003);
+    const ruinKey = (Object.keys(state.tiles) as TileKey[]).find((k) => state.tiles[k].chest)!;
+    state.tiles[ruinKey].revealed = true;
+    state.tiles[ruinKey].visited = true;
+    state.tiles[ruinKey].chest!.trinketId = 'golden_compass';
+    state.heroKey = ruinKey;
+    state.keys = 1;
+    state.modal = { type: 'chest', tileKey: ruinKey };
+
+    // Use direct openChestChoice via dynamic check on bossKey
+    expect(state.tiles[state.bossKey].revealed).toBe(false);
+    // Import helper inline from engine
+    return import('../engine').then(({ openChestChoice }) => {
+      const next = openChestChoice(state, 'trinket');
+      expect(next.tiles[next.bossKey].revealed).toBe(true);
+      expect(next.tiles[next.bossKey].loneTerminus).toBe(true);
+      const mystery = getMysteryDoorNeighborKeys(next.tiles);
+      for (const dir of DIRECTIONS) {
+        if (!next.tiles[next.bossKey].doors[dir]) continue;
+        const nbKey = toTileKey(
+          next.tiles[next.bossKey].x + DIR_OFFSET[dir].x,
+          next.tiles[next.bossKey].y + DIR_OFFSET[dir].y
+        );
+        if (!next.tiles[nbKey]?.revealed) {
+          expect(mystery).not.toContain(nbKey);
+        }
+      }
+    });
+  });
+});

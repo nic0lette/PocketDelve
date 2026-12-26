@@ -14,6 +14,7 @@ export interface SavedRunSummary {
 interface HeroSelectProps {
   stats: PersistedStats;
   savedRun?: SavedRunSummary | null;
+  initialSeed?: number | null;
   onResume?: () => void;
   onStart: (seed?: number) => void;
   onOpenShipShowcase?: () => void;
@@ -22,16 +23,19 @@ interface HeroSelectProps {
 export const HeroSelect: React.FC<HeroSelectProps> = ({
   stats,
   savedRun,
+  initialSeed,
   onResume,
   onStart,
   onOpenShipShowcase,
 }) => {
-  const [showSeed, setShowSeed] = useState(false);
-  const [seedText, setSeedText] = useState('');
+  const [showSeed, setShowSeed] = useState(Boolean(initialSeed));
+  const [seedText, setSeedText] = useState(initialSeed ? String(initialSeed) : '');
+
+  const parsedSeed = parseInt(seedText.trim(), 10);
+  const hasCustomSeed = Number.isFinite(parsedSeed) && parsedSeed > 0;
 
   const handleStart = () => {
-    const parsed = parseInt(seedText.trim(), 10);
-    onStart(Number.isFinite(parsed) && parsed > 0 ? parsed : undefined);
+    onStart(hasCustomSeed ? parsedSeed : undefined);
   };
 
   return (
@@ -98,26 +102,36 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
 
       {savedRun && onResume ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <button className="btn btn-primary btn-full" onClick={onResume}>
+          {hasCustomSeed && (
+            <button className="btn btn-primary btn-full" onClick={handleStart}>
+              Launch Seed #{parsedSeed}
+            </button>
+          )}
+          <button
+            className={`btn ${hasCustomSeed ? 'btn-secondary' : 'btn-primary'} btn-full`}
+            onClick={onResume}
+          >
             Resume Run ({savedRun.visitedCount}/{savedRun.totalCount} · {savedRun.hp}/{savedRun.maxHp} Hull)
           </button>
           <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
             {savedRun.macroName} · Seed {savedRun.seed}
           </div>
-          <button className="btn btn-secondary btn-full" onClick={handleStart}>
-            New Run
-          </button>
+          {!hasCustomSeed && (
+            <button className="btn btn-secondary btn-full" onClick={handleStart}>
+              New Run
+            </button>
+          )}
         </div>
       ) : (
         <button className="btn btn-primary btn-full" onClick={handleStart}>
-          Launch
+          {hasCustomSeed ? `Launch Seed #${parsedSeed}` : 'Launch'}
         </button>
       )}
 
       <div className="seed-toggle">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
           <button
-            style={{ fontSize: 12, color: 'var(--text-muted)', textDecoration: 'underline' }}
+            className="title-link"
             onClick={() => setShowSeed((v) => !v)}
           >
             {showSeed ? 'Hide custom seed' : 'Use custom seed'}
@@ -126,7 +140,7 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
             <>
               <span style={{ fontSize: 12, color: 'rgba(148,163,184,0.45)' }}>•</span>
               <button
-                style={{ fontSize: 12, color: '#c4b5fd', textDecoration: 'underline' }}
+                className="title-link accent"
                 onClick={onOpenShipShowcase}
               >
                 Ship prototypes

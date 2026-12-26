@@ -129,7 +129,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
         <div className="room-strip-row">
           <div className="room-strip-info">
             <ChestIcon opened={false} size={22} />
-            <span className="room-strip-label">First One Ruins</span>
+            <span className="room-strip-label">First Ones&apos; Ruins</span>
           </div>
           {state.keys > 0 ? (
             <button className="room-strip-btn primary" onClick={onOpenChest}>
@@ -137,7 +137,7 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
             </button>
           ) : (
             <span className="room-strip-muted" style={{ fontSize: 12, fontWeight: 700 }}>
-              Need Encrypted Chart
+              Need Chart (Pathkeeper)
             </span>
           )}
         </div>
@@ -150,6 +150,11 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
           (isWeapon && state.weapons.length >= 2) ||
           (isScroll && state.scrolls.length >= state.scrollSlots);
         const canUpgrade = isWeapon && canAutoUpgradeWeapon(state, loot.weapon);
+        const weakestEquipped =
+          isWeapon && state.weapons.length >= 2
+            ? Math.min(...state.weapons.map((w) => w.atk))
+            : 0;
+        const isRedundantModule = isWeapon && slotFull && loot.weapon.atk <= weakestEquipped;
 
         return (
           <div key={`${tile.key}_fl_${idx}`} className="room-strip-row">
@@ -166,14 +171,14 @@ export const RoomStrip: React.FC<RoomStripProps> = ({
             <div className="room-strip-actions">
               {(isWeapon || isScroll) && (
                 <button
-                  className="room-strip-btn"
+                  className={`room-strip-btn ${isRedundantModule ? 'primary' : ''}`}
                   onClick={() => onSalvageFloorLoot(tile.key, idx)}
                 >
-                  +{salvageVal}◆
+                  Salvage +{salvageVal}◆
                 </button>
               )}
               <button
-                className="room-strip-btn primary"
+                className={`room-strip-btn ${isRedundantModule ? '' : 'primary'}`}
                 onClick={() => onTakeFloorLoot(tile.key, idx)}
               >
                 {canUpgrade ? 'Upgrade' : slotFull ? 'Swap' : 'Take'}

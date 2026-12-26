@@ -31,10 +31,30 @@ import {
 
 interface DungeonBoardProps {
   state: GameState;
+  focusTarget?: { key: TileKey; nonce: number } | null;
+  inspectMode?: boolean;
   onTapSafeTile: (tileKey: TileKey) => void;
   onTapMonsterTile: (tileKey: TileKey) => void;
   onBanishMonsterTile: (tileKey: TileKey) => void;
   onCancelBanish: () => void;
+}
+
+function evalCubicPoint(
+  p0: { x: number; y: number },
+  p1: { x: number; y: number },
+  p2: { x: number; y: number },
+  p3: { x: number; y: number },
+  t: number
+): { x: number; y: number } {
+  const u = 1 - t;
+  const tt = t * t;
+  const uu = u * u;
+  const uuu = uu * u;
+  const ttt = tt * t;
+  return {
+    x: uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x,
+    y: uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y,
+  };
 }
 
 function lootBadgeText(loot: LootDrop): string {
@@ -143,6 +163,10 @@ function computeWormholeCurve(
   const tTail = Math.max(0.15, Math.min(0.28, 76 / len));
 
   return {
+    p0,
+    p1,
+    p2,
+    p3,
     fullD: `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} C ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}, ${p3.x.toFixed(1)} ${p3.y.toFixed(1)}`,
     tailA: splitCubicPrefix(p0, p1, p2, p3, tTail),
     tailB: splitCubicPrefix(p3, p2, p1, p0, tTail),
@@ -256,8 +280,17 @@ function bandColor(zone: ZoneId): string {
   return zone === 'outer' ? '#38bdf8' : zone === 'mid' ? '#fbbf24' : '#fb7185';
 }
 
+interface BoardVfx {
+  id: number;
+  x: number;
+  y: number;
+  kind: 'ping' | 'shatter' | 'jam' | 'outpost_dark';
+}
+
 export const DungeonBoard: React.FC<DungeonBoardProps> = ({
   state,
+  focusTarget,
+  inspectMode = false,
   onTapSafeTile,
   onTapMonsterTile,
   onBanishMonsterTile,
@@ -265,15 +298,55 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
 }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [cam, setCam] = useState({ x: 0, y: 0, scale: 1 });
+  const camRef = useRef({ x: 0, y: 0, scale: 1 });
+  const camAnimRef = useRef<number | null>(null);
+  const lastSizeRef = useRef<{ w: number; h: number } | null>(null);
+
   const [dragging, setDragging] = useState(false);
   const [hoveredPairId, setHoveredPairId] = useState<number | null>(null);
+  const [bhImgError, setBhImgError] = useState(false);
+
+  // Smoothly animated Voidhawk position & heading
+  const initHero = state.tiles[state.heroKey];
+  const [shipPose, setShipPose] = useState<{
+    x: number;
+    y: number;
+    angleDeg: number;
+    moving: boolean;
+  }>({
+    x: initHero?.px ?? 0,
+    y: initHero?.py ?? 0,
+    angleDeg: 0,
+    moving: false,
+  });
+  const shipPoseRef = useRef(shipPose);
+  shipPoseRef.current = shipPose;
+  const shipAnimRef = useRef<number | null>(null);
+  const lastAnimMoveIdRef = useRef<number>(state.lastMoveId ?? 0);
+
+  // Luminous wormhole travel spark along Rim Arc
+  const [warpSpark, setWarpSpark] = useState<{ x: number; y: number; color: string; opacity: number } | null>(
+    null
+  );
+
+  // One-shot board micro-VFX (radar pings, shatter bursts, outpost fade)
+  const [vfxList, setVfxList] = useState<BoardVfx[]>([]);
+  const vfxIdRef = useRef(1);
+  const prevSnapshotRef = useRef<{
+    seed: number;
+    revealed: Set<TileKey>;
+    aliveMonsters: Set<TileKey>;
+    activeOutposts: Set<TileKey>;
+    banishMode: boolean;
+  } | null>(null);
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const gestureRef = useRef<{
     moved: number;
     lastPinchDist: number | null;
+    wasPinching: boolean;
     targetTileKey: TileKey | null;
-  }>({ moved: 0, lastPinchDist: null, targetTileKey: null });
+  }>({ moved: 0, lastPinchDist: null, wasPinching: false, targetTileKey: null });
 
   const allTiles = useMemo(() => Object.values(state.tiles), [state.tiles]);
   const reachable = useMemo(() => getReachableMap(state), [state]);
@@ -295,7 +368,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
     [state.seed, state.bossKey]
   );
 
-  const bossRevealed = Boolean(bossTile?.revealed);
+  const bossRevealed = Boolean(inspectMode || bossTile?.revealed);
   const bossIsMystery = !bossRevealed && Boolean(bossTile && mysteryKeys.has(bossTile.key));
   const bossDistant = Boolean(bossTile && !bossRevealed && !bossIsMystery);
   const spillReach = BLACK_HOLE_SIZE * 1.85;
@@ -421,53 +494,371 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
     return pairs;
   }, [allTiles, state.tiles, backdrop.centroidAll]);
 
+  const stopCamAnim = useCallback(() => {
+    if (camAnimRef.current !== null) {
+      window.cancelAnimationFrame(camAnimRef.current);
+      camAnimRef.current = null;
+    }
+  }, []);
+
+  const setCamImmediate = useCallback(
+    (next: { x: number; y: number; scale: number }) => {
+      stopCamAnim();
+      camRef.current = next;
+      setCam(next);
+    },
+    [stopCamAnim]
+  );
+
+  const animateCamTo = useCallback(
+    (target: { x: number; y: number; scale: number }, durationMs = 280) => {
+      stopCamAnim();
+      const start = { ...camRef.current };
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const p = Math.min(1, (now - t0) / durationMs);
+        const ease = 1 - Math.pow(1 - p, 3);
+        const cur = {
+          x: start.x + (target.x - start.x) * ease,
+          y: start.y + (target.y - start.y) * ease,
+          scale: start.scale + (target.scale - start.scale) * ease,
+        };
+        camRef.current = cur;
+        setCam(cur);
+        if (p < 1) {
+          camAnimRef.current = window.requestAnimationFrame(step);
+        } else {
+          camAnimRef.current = null;
+        }
+      };
+      camAnimRef.current = window.requestAnimationFrame(step);
+    },
+    [stopCamAnim]
+  );
+
+  useEffect(() => {
+    return () => {
+      stopCamAnim();
+      if (shipAnimRef.current !== null) window.cancelAnimationFrame(shipAnimRef.current);
+    };
+  }, [stopCamAnim]);
+
   const centerOnTile = useCallback(
-    (key: TileKey, scaleOverride?: number) => {
+    (key: TileKey, scaleOverride?: number, animate = true) => {
       const vp = viewportRef.current;
       const t = state.tiles[key];
       if (!vp || !t) return;
       const rect = vp.getBoundingClientRect();
-      const s = scaleOverride ?? cam.scale;
-      setCam({
+      const s = scaleOverride ?? camRef.current.scale;
+      const target = {
         scale: s,
         x: rect.width / 2 - t.px * s,
         y: rect.height / 2 - t.py * s,
-      });
+      };
+      if (animate) animateCamTo(target, 300);
+      else setCamImmediate(target);
     },
-    [state.tiles, cam.scale]
+    [state.tiles, animateCamTo, setCamImmediate]
   );
 
-  // Initial camera centered on Start (0,0) on mount and new seed
+  const fitGalaxy = useCallback(
+    (includeAll = false, animate = true) => {
+      const vp = viewportRef.current;
+      if (!vp) return;
+      const rect = vp.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const visible = includeAll
+        ? allTiles
+        : allTiles.filter((t) => t.revealed || mysteryKeys.has(t.key));
+      if (visible.length === 0) return;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const t of visible) {
+        if (t.px < minX) minX = t.px;
+        if (t.px > maxX) maxX = t.px;
+        if (t.py < minY) minY = t.py;
+        if (t.py > maxY) maxY = t.py;
+      }
+      if (bossTile && (includeAll || bossRevealed || bossIsMystery)) {
+        const bhHalf = BLACK_HOLE_SIZE * 0.48;
+        if (bossTile.px - bhHalf < minX) minX = bossTile.px - bhHalf;
+        if (bossTile.px + bhHalf > maxX) maxX = bossTile.px + bhHalf;
+        if (bossTile.py - bhHalf < minY) minY = bossTile.py - bhHalf;
+        if (bossTile.py + bhHalf > maxY) maxY = bossTile.py + bhHalf;
+      }
+      const padX = 68;
+      const padTop = 74;
+      const padBottom = 86;
+      const bw = maxX - minX + padX * 2;
+      const bh = maxY - minY + padTop + padBottom;
+      const scale = Math.max(0.36, Math.min(1.45, Math.min(rect.width / bw, rect.height / bh)));
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const verticalBias = (padTop - padBottom) / 2;
+      const target = {
+        scale,
+        x: rect.width / 2 - cx * scale,
+        y: rect.height / 2 - cy * scale + verticalBias,
+      };
+      if (animate) animateCamTo(target, 360);
+      else setCamImmediate(target);
+    },
+    [allTiles, mysteryKeys, bossTile, bossRevealed, bossIsMystery, animateCamTo, setCamImmediate]
+  );
+
+  // Initial camera centered on current hero star on mount and new seed
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
     const rect = vp.getBoundingClientRect();
-    const initialScale = rect.width < 430 ? 1.15 : 1.25;
-    const startTile = state.tiles[toTileKey(0, 0)];
-    const tx = startTile?.px ?? 0;
-    const ty = startTile?.py ?? 0;
-    setCam({
+    lastSizeRef.current = { w: rect.width, h: rect.height };
+    const initialScale = rect.width < 430 ? 1.12 : 1.25;
+    const targetTile = state.tiles[state.heroKey] ?? state.tiles[toTileKey(0, 0)];
+    const tx = targetTile?.px ?? 0;
+    const ty = targetTile?.py ?? 0;
+    setCamImmediate({
       scale: initialScale,
       x: rect.width / 2 - tx * initialScale,
       y: rect.height / 2 - ty * initialScale,
     });
+    setShipPose({ x: tx, y: ty, angleDeg: 0, moving: false });
+    lastAnimMoveIdRef.current = state.lastMoveId ?? 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.seed]);
 
-  // Keep ship inside viewport when warping or moving far
+  // Preserve viewport center cleanly on window resize / mobile orientation change
   useEffect(() => {
     const vp = viewportRef.current;
-    if (!vp || !heroTile) return;
+    if (!vp || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = entry.contentRect.width;
+      const h = entry.contentRect.height;
+      if (w <= 0 || h <= 0) return;
+      const prev = lastSizeRef.current;
+      lastSizeRef.current = { w, h };
+      if (!prev || prev.w <= 0 || prev.h <= 0) return;
+      if (Math.abs(prev.w - w) < 2 && Math.abs(prev.h - h) < 2) return;
+      const cur = camRef.current;
+      const worldCx = (prev.w / 2 - cur.x) / cur.scale;
+      const worldCy = (prev.h / 2 - cur.y) / cur.scale;
+      setCamImmediate({
+        scale: cur.scale,
+        x: w / 2 - worldCx * cur.scale,
+        y: h / 2 - worldCy * cur.scale,
+      });
+    });
+    ro.observe(vp);
+    return () => ro.disconnect();
+  }, [setCamImmediate]);
+
+  const lastFocusNonceRef = useRef<number | null>(null);
+
+  // Focus camera smoothly on external target once per click (e.g. clicking Harvester pill in TopBar)
+  useEffect(() => {
+    if (!focusTarget || focusTarget.nonce === lastFocusNonceRef.current) return;
+    lastFocusNonceRef.current = focusTarget.nonce;
+    centerOnTile(focusTarget.key, Math.max(0.85, Math.min(1.15, camRef.current.scale)), true);
+  }, [focusTarget, centerOnTile]);
+
+  // Auto-fit entire 46-star galaxy when entering Inspect Galaxy debrief mode
+  useEffect(() => {
+    if (inspectMode) {
+      fitGalaxy(true, true);
+    }
+  }, [inspectMode, fitGalaxy]);
+
+  // Smooth Voidhawk waypoint gliding & wormhole travel spark on move
+  useEffect(() => {
+    const targetTile = state.tiles[state.heroKey];
+    if (!targetTile) return;
+    const moveId = state.lastMoveId ?? 0;
+    if (moveId === lastAnimMoveIdRef.current) {
+      // Snap silently if no new move occurred (e.g. initial load / restore)
+      setShipPose((prev) => ({ ...prev, x: targetTile.px, y: targetTile.py, moving: false }));
+      return;
+    }
+    lastAnimMoveIdRef.current = moveId;
+
+    if (shipAnimRef.current !== null) {
+      window.cancelAnimationFrame(shipAnimRef.current);
+      shipAnimRef.current = null;
+    }
+
+    // Wormhole warp: animate travel spark along Rim Arc + glide Voidhawk across
+    if (state.lastMoveWasWarp && state.lastMovePath && state.lastMovePath.length >= 2) {
+      const fromKey = state.lastMovePath[0];
+      const toKey = state.lastMovePath[state.lastMovePath.length - 1];
+      const pair = wormholePairs.find(
+        (p) =>
+          (p.a.key === fromKey && p.b.key === toKey) ||
+          (p.b.key === fromKey && p.a.key === toKey)
+      );
+      if (pair) {
+        const forward = pair.a.key === fromKey;
+        const t0 = performance.now();
+        const dur = 460;
+        const stepWarp = (now: number) => {
+          const raw = Math.min(1, (now - t0) / dur);
+          const ease = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
+          const u = forward ? ease : 1 - ease;
+          const pt = evalCubicPoint(
+            pair.curve.p0,
+            pair.curve.p1,
+            pair.curve.p2,
+            pair.curve.p3,
+            u
+          );
+          const ptNext = evalCubicPoint(
+            pair.curve.p0,
+            pair.curve.p1,
+            pair.curve.p2,
+            pair.curve.p3,
+            Math.max(0, Math.min(1, forward ? u + 0.02 : u - 0.02))
+          );
+          const angleDeg =
+            (Math.atan2(ptNext.y - pt.y, ptNext.x - pt.x) * 180) / Math.PI + 90;
+          setWarpSpark({ x: pt.x, y: pt.y, color: pair.color, opacity: Math.sin(raw * Math.PI) });
+          setShipPose({ x: pt.x, y: pt.y, angleDeg, moving: raw < 1 });
+          if (raw < 1) {
+            shipAnimRef.current = window.requestAnimationFrame(stepWarp);
+          } else {
+            shipAnimRef.current = null;
+            setWarpSpark(null);
+            setShipPose({ x: targetTile.px, y: targetTile.py, angleDeg: 0, moving: false });
+          }
+        };
+        shipAnimRef.current = window.requestAnimationFrame(stepWarp);
+        return;
+      }
+    }
+
+    // Normal jumpgate path gliding across waypoints
+    const rawPath = state.lastMovePath && state.lastMovePath.length >= 2 ? state.lastMovePath : null;
+    const waypoints: Array<{ x: number; y: number }> = rawPath
+      ? rawPath
+          .map((k) => state.tiles[k])
+          .filter(Boolean)
+          .map((t) => ({ x: t.px, y: t.py }))
+      : [
+          { x: shipPoseRef.current.x, y: shipPoseRef.current.y },
+          { x: targetTile.px, y: targetTile.py },
+        ];
+
+    if (waypoints.length < 2) {
+      setShipPose({ x: targetTile.px, y: targetTile.py, angleDeg: 0, moving: false });
+      return;
+    }
+
+    const segCount = waypoints.length - 1;
+    const totalDur = Math.min(480, Math.max(170, segCount * 125));
+    const t0 = performance.now();
+
+    const stepPath = (now: number) => {
+      const p = Math.min(1, (now - t0) / totalDur);
+      const scaled = p * segCount;
+      const segIdx = Math.min(segCount - 1, Math.floor(scaled));
+      const localT = scaled - segIdx;
+      const easeLocal = 1 - Math.pow(1 - localT, 2);
+      const a = waypoints[segIdx];
+      const b = waypoints[segIdx + 1];
+      const x = a.x + (b.x - a.x) * easeLocal;
+      const y = a.y + (b.y - a.y) * easeLocal;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const angleDeg =
+        Math.hypot(dx, dy) > 1 ? (Math.atan2(dy, dx) * 180) / Math.PI + 90 : shipPoseRef.current.angleDeg;
+      setShipPose({ x, y, angleDeg, moving: p < 1 });
+      if (p < 1) {
+        shipAnimRef.current = window.requestAnimationFrame(stepPath);
+      } else {
+        shipAnimRef.current = null;
+        setShipPose({ x: targetTile.px, y: targetTile.py, angleDeg, moving: false });
+      }
+    };
+    shipAnimRef.current = window.requestAnimationFrame(stepPath);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.heroKey, state.lastMoveId]);
+
+  // Keep ship comfortably inside viewport when moving far or warping
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp || !heroTile || inspectMode) return;
     const rect = vp.getBoundingClientRect();
-    const hx = heroTile.px * cam.scale + cam.x;
-    const hy = heroTile.py * cam.scale + cam.y;
-    const padX = rect.width * 0.22;
-    const padY = rect.height * 0.22;
+    const cur = camRef.current;
+    const hx = heroTile.px * cur.scale + cur.x;
+    const hy = heroTile.py * cur.scale + cur.y;
+    const padX = rect.width * 0.24;
+    const padY = rect.height * 0.24;
     if (hx < padX || hx > rect.width - padX || hy < padY || hy > rect.height - padY) {
-      centerOnTile(state.heroKey);
+      centerOnTile(state.heroKey, undefined, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.heroKey]);
+
+  // Detect board events for subtle micro-VFX (newly revealed stars, cleared threats, darkened outposts)
+  useEffect(() => {
+    const curRevealed = new Set<TileKey>();
+    const curAlive = new Set<TileKey>();
+    const curOutposts = new Set<TileKey>();
+    for (const t of allTiles) {
+      if (t.revealed) curRevealed.add(t.key);
+      if (t.monster?.alive) curAlive.add(t.key);
+      if (t.fountain?.active) curOutposts.add(t.key);
+    }
+
+    const prev = prevSnapshotRef.current;
+    prevSnapshotRef.current = {
+      seed: state.seed,
+      revealed: curRevealed,
+      aliveMonsters: curAlive,
+      activeOutposts: curOutposts,
+      banishMode: state.banishMode,
+    };
+
+    if (!prev || prev.seed !== state.seed) {
+      setVfxList([]);
+      return;
+    }
+
+    const spawned: BoardVfx[] = [];
+    for (const k of curRevealed) {
+      if (!prev.revealed.has(k)) {
+        const t = state.tiles[k];
+        if (t) spawned.push({ id: vfxIdRef.current++, x: t.px, y: t.py, kind: 'ping' });
+      }
+    }
+    for (const k of prev.aliveMonsters) {
+      if (!curAlive.has(k)) {
+        const t = state.tiles[k];
+        if (t) {
+          spawned.push({
+            id: vfxIdRef.current++,
+            x: t.px,
+            y: t.py,
+            kind: prev.banishMode ? 'jam' : 'shatter',
+          });
+        }
+      }
+    }
+    for (const k of prev.activeOutposts) {
+      if (!curOutposts.has(k)) {
+        const t = state.tiles[k];
+        if (t) spawned.push({ id: vfxIdRef.current++, x: t.px, y: t.py, kind: 'outpost_dark' });
+      }
+    }
+
+    if (spawned.length > 0) {
+      const ids = new Set(spawned.map((s) => s.id));
+      setVfxList((list) => [...list, ...spawned]);
+      window.setTimeout(() => {
+        setVfxList((list) => list.filter((item) => !ids.has(item.id)));
+      }, 720);
+    }
+  }, [allTiles, state.seed, state.banishMode, state.tiles]);
 
   const handleTileTap = useCallback(
     (key: TileKey) => {
@@ -499,6 +890,10 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement;
+    // Let corner camera buttons and Jammer banner buttons receive normal clicks without pointer capture
+    if (el.closest('button, .map-controls, .banish-banner')) return;
+
+    stopCamAnim();
     const tileEl = el.closest('[data-tile-key]') as Element | null;
     const tileKey = (tileEl?.getAttribute('data-tile-key') as TileKey | null) ?? null;
 
@@ -506,11 +901,17 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (pointersRef.current.size === 1) {
-      gestureRef.current = { moved: 0, lastPinchDist: null, targetTileKey: tileKey };
+      gestureRef.current = {
+        moved: 0,
+        lastPinchDist: null,
+        wasPinching: false,
+        targetTileKey: tileKey,
+      };
       setDragging(true);
     } else if (pointersRef.current.size === 2) {
       const pts = Array.from(pointersRef.current.values());
       gestureRef.current.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      gestureRef.current.wasPinching = true;
       gestureRef.current.moved = 999;
     }
   };
@@ -521,10 +922,14 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (pointersRef.current.size === 1) {
+      // Prevent stray pan jump when lifting 1 finger after a 2-finger pinch
+      if (gestureRef.current.wasPinching) return;
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
       gestureRef.current.moved += Math.hypot(dx, dy);
-      setCam((c) => ({ ...c, x: c.x + dx, y: c.y + dy }));
+      const next = { ...camRef.current, x: camRef.current.x + dx, y: camRef.current.y + dy };
+      camRef.current = next;
+      setCam(next);
     } else if (pointersRef.current.size === 2) {
       const vp = viewportRef.current;
       if (!vp) return;
@@ -536,15 +941,16 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
       const lastDist = gestureRef.current.lastPinchDist;
       if (lastDist && lastDist > 0) {
         const factor = dist / lastDist;
-        setCam((c) => {
-          const newScale = Math.max(0.4, Math.min(2.6, c.scale * factor));
-          const ratio = newScale / c.scale;
-          return {
-            scale: newScale,
-            x: midX - (midX - c.x) * ratio,
-            y: midY - (midY - c.y) * ratio,
-          };
-        });
+        const c = camRef.current;
+        const newScale = Math.max(0.36, Math.min(2.6, c.scale * factor));
+        const ratio = newScale / c.scale;
+        const next = {
+          scale: newScale,
+          x: midX - (midX - c.x) * ratio,
+          y: midY - (midY - c.y) * ratio,
+        };
+        camRef.current = next;
+        setCam(next);
       }
       gestureRef.current.lastPinchDist = dist;
     }
@@ -555,65 +961,36 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
     if (pointersRef.current.size < 2) gestureRef.current.lastPinchDist = null;
     if (pointersRef.current.size === 0) {
       setDragging(false);
-      if (gestureRef.current.moved < 10 && gestureRef.current.targetTileKey) {
+      if (
+        !gestureRef.current.wasPinching &&
+        gestureRef.current.moved < 10 &&
+        gestureRef.current.targetTileKey
+      ) {
         handleTileTap(gestureRef.current.targetTileKey);
       }
+      gestureRef.current.wasPinching = false;
       gestureRef.current.targetTileKey = null;
     }
   };
 
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    stopCamAnim();
     const vp = viewportRef.current;
     if (!vp) return;
     const rect = vp.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setCam((c) => {
-      const newScale = Math.max(0.4, Math.min(2.6, c.scale * factor));
-      const ratio = newScale / c.scale;
-      return {
-        scale: newScale,
-        x: mx - (mx - c.x) * ratio,
-        y: my - (my - c.y) * ratio,
-      };
-    });
-  };
-
-  const fitGalaxy = () => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    const rect = vp.getBoundingClientRect();
-    const visible = allTiles.filter((t) => t.revealed || mysteryKeys.has(t.key));
-    if (visible.length === 0) return;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const t of visible) {
-      if (t.px < minX) minX = t.px;
-      if (t.px > maxX) maxX = t.px;
-      if (t.py < minY) minY = t.py;
-      if (t.py > maxY) maxY = t.py;
-    }
-    if (bossTile && (bossRevealed || bossIsMystery)) {
-      const bhHalf = BLACK_HOLE_SIZE * 0.48;
-      if (bossTile.px - bhHalf < minX) minX = bossTile.px - bhHalf;
-      if (bossTile.px + bhHalf > maxX) maxX = bossTile.px + bhHalf;
-      if (bossTile.py - bhHalf < minY) minY = bossTile.py - bhHalf;
-      if (bossTile.py + bhHalf > maxY) maxY = bossTile.py + bhHalf;
-    }
-    const pad = 76;
-    const bw = maxX - minX + pad * 2;
-    const bh = maxY - minY + pad * 2;
-    const scale = Math.max(0.4, Math.min(1.5, Math.min(rect.width / bw, rect.height / bh)));
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    setCam({
-      scale,
-      x: rect.width / 2 - cx * scale,
-      y: rect.height / 2 - cy * scale,
-    });
+    const c = camRef.current;
+    const newScale = Math.max(0.36, Math.min(2.6, c.scale * factor));
+    const ratio = newScale / c.scale;
+    const next = {
+      scale: newScale,
+      x: mx - (mx - c.x) * ratio,
+      y: my - (my - c.y) * ratio,
+    };
+    camRef.current = next;
+    setCam(next);
   };
 
   // Deduplicated visible jumpgate edges
@@ -621,14 +998,16 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
     const seen = new Set<string>();
     const out: Array<{ key: string; a: Tile; b: Tile; bridge: boolean; uncharted: boolean }> = [];
     for (const a of allTiles) {
-      if (!a.revealed || a.loneTerminus) continue;
+      if (!inspectMode && (!a.revealed || a.loneTerminus)) continue;
       for (const dir of DIRECTIONS) {
         if (!a.doors[dir]) continue;
         const bKey = toTileKey(a.x + DIR_OFFSET[dir].x, a.y + DIR_OFFSET[dir].y);
         const b = state.tiles[bKey];
         if (!b) continue;
-        const bVisible = b.revealed || mysteryKeys.has(bKey);
-        if (!bVisible || b.loneTerminus) continue;
+        if (!inspectMode) {
+          const bVisible = b.revealed || mysteryKeys.has(bKey);
+          if (!bVisible || b.loneTerminus) continue;
+        }
         const ek = a.key < b.key ? `${a.key}|${b.key}` : `${b.key}|${a.key}`;
         if (seen.has(ek)) continue;
         seen.add(ek);
@@ -642,13 +1021,13 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
       }
     }
     return out;
-  }, [allTiles, state.tiles, mysteryKeys]);
+  }, [allTiles, state.tiles, mysteryKeys, inspectMode]);
 
   // Precompute active threat odds for revealed living threats
   const threatMap = useMemo(() => {
     const map: Record<TileKey, { label: string; color: string }> = {};
     for (const t of allTiles) {
-      if (!t.revealed || !t.monster?.alive) continue;
+      if ((!inspectMode && !t.revealed) || !t.monster?.alive) continue;
       const odds = calculateCombatOdds({
         monster: t.monster,
         weapons: state.weapons,
@@ -661,15 +1040,34 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
       map[t.key] = { label: tier.label, color: tier.color };
     }
     return map;
-  }, [allTiles, state.weapons, state.skills, state.trinkets]);
+  }, [allTiles, state.weapons, state.skills, state.trinkets, inspectMode]);
 
   const standingPairId = heroTile?.portal ? heroTile.portal.pairId : null;
   const activePairId = hoveredPairId ?? standingPairId;
+  const hitRadius = Math.max(22, Math.min(34, 22 / Math.max(0.45, cam.scale)));
+
+  // Post-run flight trail segments for Inspect Galaxy mode
+  const flightTrailSegments = useMemo(() => {
+    if (!inspectMode || !state.visitedOrder || state.visitedOrder.length < 2) return [];
+    const segs: Array<{ x1: number; y1: number; x2: number; y2: number; isWarp: boolean }> = [];
+    for (let i = 1; i < state.visitedOrder.length; i++) {
+      const a = state.tiles[state.visitedOrder[i - 1]];
+      const b = state.tiles[state.visitedOrder[i]];
+      if (!a || !b) continue;
+      const isWarp = Boolean(a.portal && a.portal.targetKey === b.key);
+      segs.push({ x1: a.px, y1: a.py, x2: b.px, y2: b.py, isWarp });
+    }
+    return segs;
+  }, [inspectMode, state.visitedOrder, state.tiles]);
+
+  // Living Voidhawk hull state (healthy -> wounded amber -> critical crimson)
+  const hullMood: 'healthy' | 'warn' | 'crit' =
+    state.hp <= 1 ? 'crit' : state.hp === 2 ? 'warn' : 'healthy';
 
   return (
     <div
       ref={viewportRef}
-      className={`board-viewport ${dragging ? 'dragging' : ''}`}
+      className={`board-viewport ${dragging ? 'grabbing' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -677,9 +1075,10 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
       onWheel={onWheel}
     >
       {state.banishMode && (
-        <div className="blink-banner">
-          <span>Tap any glowing non-boss threat to jam</span>
+        <div className="banish-banner">
+          <span>Tap any glowing non-boss threat to jam (no loot)</span>
           <button
+            className="banish-cancel"
             onClick={(e) => {
               e.stopPropagation();
               onCancelBanish();
@@ -739,6 +1138,18 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             <stop offset="62%" stopColor="#1e3a8a" />
             <stop offset="100%" stopColor="#13163b" />
           </radialGradient>
+          <radialGradient id="voidhawkHullWarn" cx="38%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="#fbbf24" />
+            <stop offset="30%" stopColor="#d97706" />
+            <stop offset="65%" stopColor="#78350f" />
+            <stop offset="100%" stopColor="#1e1b38" />
+          </radialGradient>
+          <radialGradient id="voidhawkHullCrit" cx="38%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="#fb7185" />
+            <stop offset="30%" stopColor="#e11d48" />
+            <stop offset="65%" stopColor="#881337" />
+            <stop offset="100%" stopColor="#1a0b1d" />
+          </radialGradient>
           <linearGradient id="voidhawkBoardRim" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#bae6fd" />
             <stop offset="100%" stopColor="#d8b4fe" />
@@ -747,6 +1158,16 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             <stop offset="0%" stopColor="#ffffff" />
             <stop offset="45%" stopColor="#a5f3fc" />
             <stop offset="100%" stopColor="#e879f9" />
+          </radialGradient>
+          <radialGradient id="voidhawkCoreWarn" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stopColor="#fffbeb" />
+            <stop offset="48%" stopColor="#fde68a" />
+            <stop offset="100%" stopColor="#f59e0b" />
+          </radialGradient>
+          <radialGradient id="voidhawkCoreCrit" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stopColor="#fff1f2" />
+            <stop offset="48%" stopColor="#fda4af" />
+            <stop offset="100%" stopColor="#f43f5e" />
           </radialGradient>
           <linearGradient id="voidhawkBoardTail" x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" stopColor="#c084fc" stopOpacity="0.85" />
@@ -807,7 +1228,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
               pointerEvents="none"
               transform={`translate(${bossTile.px.toFixed(1)}, ${bossTile.py.toFixed(1)})`}
             >
-              {bossDistant ? (
+              {bossDistant && !inspectMode ? (
                 <>
                   {/* Before boss is even a '?' neighbor: diffuse flat-topped glow only */}
                   <circle
@@ -828,7 +1249,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                 </>
               ) : (
                 (() => {
-                  const opacityScale = bossIsMystery ? 0.84 : 1;
+                  const opacityScale = !inspectMode && bossIsMystery ? 0.84 : 1;
                   const spillR = BLACK_HOLE_SIZE * 2;
                   const rotTransform =
                     bhTilt > 0
@@ -856,18 +1277,48 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                         className="bh-glow-pulse"
                         opacity={opacityScale}
                       />
-                      {/* Painted Gold accretion disk (mirrored horizontally on positive tilt) */}
-                      <g transform={rotTransform}>
-                        <image
-                          href="./black-hole.webp"
-                          x={(-BLACK_HOLE_SIZE / 2).toFixed(1)}
-                          y={(-BLACK_HOLE_SIZE / 2).toFixed(1)}
-                          width={BLACK_HOLE_SIZE}
-                          height={BLACK_HOLE_SIZE}
-                          preserveAspectRatio="xMidYMid meet"
-                          opacity={opacityScale}
-                          className="bh-breath"
+                      {/* Vector SVG fallback beneath painted accretion disk (prevents broken-image icon on slow/offline load) */}
+                      <g transform={rotTransform} opacity={opacityScale}>
+                        <ellipse
+                          cx="0"
+                          cy="0"
+                          rx={(BLACK_HOLE_SIZE * 0.44).toFixed(1)}
+                          ry={(BLACK_HOLE_SIZE * 0.14).toFixed(1)}
+                          fill="none"
+                          stroke="#fb923c"
+                          strokeWidth="4.5"
+                          opacity="0.45"
                         />
+                        <ellipse
+                          cx="0"
+                          cy="0"
+                          rx={(BLACK_HOLE_SIZE * 0.36).toFixed(1)}
+                          ry={(BLACK_HOLE_SIZE * 0.1).toFixed(1)}
+                          fill="none"
+                          stroke="#ffedd5"
+                          strokeWidth="1.8"
+                          opacity="0.65"
+                        />
+                        <circle
+                          r={(BLACK_HOLE_SIZE * 0.18).toFixed(1)}
+                          fill="#020308"
+                          stroke="#fdba74"
+                          strokeWidth="1.6"
+                          opacity="0.92"
+                        />
+                        {!bhImgError && (
+                          <image
+                            href="./black-hole.webp"
+                            x={(-BLACK_HOLE_SIZE / 2).toFixed(1)}
+                            y={(-BLACK_HOLE_SIZE / 2).toFixed(1)}
+                            width={BLACK_HOLE_SIZE}
+                            height={BLACK_HOLE_SIZE}
+                            preserveAspectRatio="xMidYMid meet"
+                            opacity={opacityScale}
+                            className="bh-breath"
+                            onError={() => setBhImgError(true)}
+                          />
+                        )}
                       </g>
                       {/* Subtle spinning Schwarzschild horizon coordinate ticks */}
                       <g className="horizon-ring-spin" opacity={(0.28 * opacityScale).toFixed(2)}>
@@ -893,12 +1344,13 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             </g>
           )}
 
-          {/* Hex Guide around revealed & mystery stars */}
+          {/* Hex Guide around revealed & mystery stars (or full galaxy in Inspect mode) */}
           <g pointerEvents="none">
             {allTiles.map((t) => {
               if (t.key === state.bossKey) return null;
-              if (!t.revealed && !mysteryKeys.has(t.key)) return null;
+              if (!inspectMode && !t.revealed && !mysteryKeys.has(t.key)) return null;
               const st = getSpillFactor(t.bx, t.by);
+              const hexOpacity = inspectMode ? (t.visited ? 0.22 : 0.08) : t.revealed ? 0.2 : 0.1;
               return (
                 <React.Fragment key={`hex_${t.key}`}>
                   <polygon
@@ -906,7 +1358,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                     fill="none"
                     stroke={bandColor(t.zone)}
                     strokeWidth={t.revealed ? 0.9 : 0.65}
-                    opacity={t.revealed ? 0.2 : 0.1}
+                    opacity={hexOpacity}
                   />
                   {st > 0.02 && (
                     <polygon
@@ -984,7 +1436,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
               }
 
               return (
-                <g key={e.key}>
+                <g key={e.key} opacity={inspectMode && e.uncharted ? 0.45 : 1}>
                   {e.bridge && (
                     <line
                       x1={e.a.px}
@@ -1033,15 +1485,17 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             })}
           </g>
 
-          {/* Wormhole Rim Ends (zero blur filter; full Rim Arc fades in when standing on gate or hovering) */}
+          {/* Wormhole Rim Ends (zero blur filter; full Rim Arc fades in when standing on gate, hovering, or inspecting) */}
           <g pointerEvents="none">
             {wormholePairs.map((pair) => {
-              const aKnown = pair.a.revealed;
-              const bKnown = pair.b.revealed;
+              const aKnown = inspectMode || pair.a.revealed;
+              const bKnown = inspectMode || pair.b.revealed;
               if (!aKnown && !bKnown) return null;
               const isFocused = activePairId === pair.pairId;
               const otherFocused = activePairId !== null && !isFocused;
               const tailAlpha = isFocused ? 1 : otherFocused ? 0.35 : 0.95;
+              const fullGlowAlpha = isFocused ? 0.14 : inspectMode ? 0.08 : 0;
+              const fullStrokeAlpha = isFocused ? 0.85 : inspectMode ? 0.45 : 0;
 
               return (
                 <g key={`wh_${pair.pairId}`}>
@@ -1091,7 +1545,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                       />
                     </>
                   )}
-                  {/* Full sweeping Rim Arc (GPU-composited opacity fade only when standing/hovering) */}
+                  {/* Full sweeping Rim Arc (GPU-composited opacity fade only when standing/hovering/inspecting) */}
                   {aKnown && bKnown && (
                     <>
                       <path
@@ -1099,7 +1553,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                         fill="none"
                         stroke={pair.color}
                         strokeWidth="7"
-                        opacity={isFocused ? 0.14 : 0}
+                        opacity={fullGlowAlpha}
                         className="wh-fade"
                       />
                       <path
@@ -1108,7 +1562,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                         stroke={pair.color}
                         strokeWidth="1.7"
                         strokeDasharray="4 7"
-                        opacity={isFocused ? 0.85 : 0}
+                        opacity={fullStrokeAlpha}
                         className="wh-fade"
                       />
                     </>
@@ -1118,59 +1572,80 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
             })}
           </g>
 
-          {/* Mystery '?' neighbor nodes */}
-          <g pointerEvents="none">
-            {Array.from(mysteryKeys).map((mk) => {
-              const t = state.tiles[mk];
-              if (!t) return null;
-              const isBossMys = mk === state.bossKey;
-              return (
-                <g key={`mys_${mk}`} transform={`translate(${t.px.toFixed(1)}, ${t.py.toFixed(1)})`}>
-                  {isBossMys ? (
-                    <circle r="17" fill="#06080f" opacity="0.8" />
-                  ) : (
-                    renderNeighborSpill(t)
-                  )}
-                  <circle
-                    r={isBossMys ? '13.5' : '10.5'}
-                    fill="#0b101c"
-                    stroke={isBossMys ? '#fda4af' : '#64748b'}
-                    strokeWidth={isBossMys ? '1.8' : '1.4'}
-                    strokeDasharray="3.5 2.5"
-                  />
-                  <text
-                    x="0"
-                    y="4.5"
-                    textAnchor="middle"
-                    fill={isBossMys ? '#ffe4e6' : '#94a3b8'}
-                    fontSize={isBossMys ? '13' : '12'}
-                    fontWeight="800"
-                  >
-                    ?
-                  </text>
-                </g>
-              );
-            })}
-          </g>
+          {/* Mystery '?' neighbor nodes (hidden in Inspect Galaxy mode) */}
+          {!inspectMode && (
+            <g pointerEvents="none">
+              {Array.from(mysteryKeys).map((mk) => {
+                const t = state.tiles[mk];
+                if (!t) return null;
+                const isBossMys = mk === state.bossKey;
+                return (
+                  <g key={`mys_${mk}`} transform={`translate(${t.px.toFixed(1)}, ${t.py.toFixed(1)})`}>
+                    {isBossMys ? (
+                      <circle r="17" fill="#06080f" opacity="0.8" />
+                    ) : (
+                      renderNeighborSpill(t)
+                    )}
+                    <circle
+                      r={isBossMys ? '13.5' : '10.5'}
+                      fill="#0b101c"
+                      stroke={isBossMys ? '#fda4af' : '#64748b'}
+                      strokeWidth={isBossMys ? '1.8' : '1.4'}
+                      strokeDasharray="3.5 2.5"
+                    />
+                    <text
+                      x="0"
+                      y="4.5"
+                      textAnchor="middle"
+                      fill={isBossMys ? '#ffe4e6' : '#94a3b8'}
+                      fontSize={isBossMys ? '13' : '12'}
+                      fontWeight="800"
+                    >
+                      ?
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
 
-          {/* Revealed Star System Nodes */}
+          {/* Revealed Star System Nodes (all 46 stars in Inspect Galaxy mode) */}
           {allTiles.map((t) => {
-            if (!t.revealed) return null;
+            if (!inspectMode && !t.revealed) return null;
             const isHero = state.heroKey === t.key;
-            const isBanishable = Boolean(banishTargets?.has(t.key));
-            const isAttackable = Boolean(reachable.attackableMonsters[t.key]);
-            const isReachableSafe = Boolean(reachable.safePaths[t.key]) && !isHero;
+            const isBanishable = !inspectMode && Boolean(banishTargets?.has(t.key));
+            const isAttackable = !inspectMode && Boolean(reachable.attackableMonsters[t.key]);
+            const isReachableSafe = !inspectMode && Boolean(reachable.safePaths[t.key]) && !isHero;
+            const interactive = isBanishable || isAttackable || isReachableSafe;
             const hasThreat = Boolean(t.monster?.alive);
             const threat = hasThreat ? threatMap[t.key] : null;
             const hasLoot = t.floorLoot.length > 0;
             const zCol = bandColor(t.zone);
+            const nodeOpacity =
+              inspectMode && !t.visited && t.key !== state.bossKey ? 0.42 : 1;
+            const tileAriaLabel = (() => {
+              if (!interactive) return undefined;
+              if (hasThreat && t.monster) {
+                return `${t.monster.name}, Strength ${t.monster.strength}${threat ? `, ${threat.label}` : ''}`;
+              }
+              if (t.kind === 'portal' && t.portal) return `Wormhole Gate ${t.portal.label}`;
+              if (t.kind === 'fountain' && t.fountain) {
+                return t.fountain.active ? 'Sympathizer Outpost (Active)' : 'Sympathizer Outpost';
+              }
+              if (t.kind === 'book' && t.book) return "First Ones' Monolith";
+              if (t.kind === 'chest' && t.chest) return "First Ones' Ruins";
+              return 'Jump to star system';
+            })();
 
             return (
               <g
                 key={t.key}
                 data-tile-key={t.key}
+                role={interactive ? 'button' : undefined}
+                aria-label={tileAriaLabel}
                 transform={`translate(${t.px.toFixed(1)}, ${t.py.toFixed(1)})`}
-                style={{ cursor: isBanishable || isAttackable || isReachableSafe ? 'pointer' : 'default' }}
+                opacity={nodeOpacity}
+                style={{ cursor: interactive ? 'pointer' : 'default' }}
                 onMouseEnter={() => {
                   if (t.portal) setHoveredPairId(t.portal.pairId);
                 }}
@@ -1178,8 +1653,8 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                   if (t.portal) setHoveredPairId(null);
                 }}
               >
-                {/* Generous invisible touch hit area */}
-                <circle r="22" fill="transparent" />
+                {/* Generous scale-compensated invisible touch hit area */}
+                <circle r={hitRadius.toFixed(1)} fill="transparent" />
 
                 {/* Spill halo & facing-side rim-light from black hole */}
                 {renderNeighborSpill(t)}
@@ -1205,8 +1680,8 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                   />
                 )}
 
-                {/* Player Ship ring highlight */}
-                {isHero && (
+                {/* Player Ship landing ring highlight */}
+                {isHero && !shipPose.moving && !inspectMode && (
                   <circle
                     r="18.5"
                     fill="rgba(129,140,248,0.14)"
@@ -1394,80 +1869,6 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
                   </>
                 )}
 
-                {/* Player Ship marker — smaller all-convex Voidhawk centered inside the circle */}
-                {isHero && (
-                  <g transform="translate(0, 0)" pointerEvents="none">
-                    {/* Delicate trailing bio-filaments */}
-                    <g fill="none" stroke="url(#voidhawkBoardTail)" strokeWidth="0.9" strokeLinecap="round">
-                      <path d="M -1.5 6.8 C -1.8 8.2, -1.3 9.2, -2.1 10.2" />
-                      <path d="M 1.5 6.8 C 1.8 8.2, 1.3 9.2, 2.1 10.2" />
-                      <path d="M 0 7 C 0 8.4, 0 9.4, 0 10.4" strokeWidth="0.75" opacity="0.85" />
-                    </g>
-
-                    {/* Dark contrast backing so the ship pops cleanly over any landmark/node */}
-                    <path
-                      d="M 0 -8.2 C 3.2 -6.8, 5.5 -2.8, 5.6 1 C 5.7 4.7, 3.3 7, 0 7 C -3.3 7, -5.7 4.7, -5.6 1 C -5.5 -2.8, -3.2 -6.8, 0 -8.2 Z"
-                      fill="#050810"
-                      stroke="#050810"
-                      strokeWidth="2.4"
-                      strokeLinejoin="round"
-                    />
-
-                    {/* Main midnight-blue all-convex living carapace */}
-                    <path
-                      d="M 0 -8.2 C 3.2 -6.8, 5.5 -2.8, 5.6 1 C 5.7 4.7, 3.3 7, 0 7 C -3.3 7, -5.7 4.7, -5.6 1 C -5.5 -2.8, -3.2 -6.8, 0 -8.2 Z"
-                      fill="url(#voidhawkBoardHull)"
-                      stroke="url(#voidhawkBoardRim)"
-                      strokeWidth="1.05"
-                      strokeLinejoin="round"
-                    />
-
-                    {/* Marbled purple neural webbing & dorsal sheen */}
-                    <g fill="none" strokeLinecap="round">
-                      <path
-                        d="M 0 -7 C -1.5 -4.4, -3.4 -2, -3.8 1.5 C -4 3.6, -2.9 5.5, -1.4 6.4 M 0 -7 C 1.5 -4.4, 3.4 -2, 3.8 1.5 C 4 3.6, 2.9 5.5, 1.4 6.4"
-                        stroke="#a855f7"
-                        strokeWidth="1.15"
-                        opacity="0.46"
-                      />
-                      <path
-                        d="M 0 -6.6 C -1.3 -4.2, -3.1 -1.9, -3.6 1.4 C -3.8 3.2, -2.8 5, -1.4 6.1 M 0 -6.6 C 1.3 -4.2, 3.1 -1.9, 3.6 1.4 C 3.8 3.2, 2.8 5, 1.4 6.1"
-                        stroke="#e879f9"
-                        strokeWidth="0.62"
-                        opacity="0.82"
-                      />
-                      <path
-                        d="M -3.2 1.6 C -1.8 2.8, -0.8 3.2, 0 3.2 C 0.8 3.2, 1.8 2.8, 3.2 1.6"
-                        stroke="#e879f9"
-                        strokeWidth="0.55"
-                        opacity="0.65"
-                      />
-                      <path
-                        d="M -1.3 -6.6 C -3 -5.1, -4.1 -3, -4.5 -0.6"
-                        stroke="#7dd3fc"
-                        strokeWidth="0.7"
-                        opacity="0.4"
-                      />
-                    </g>
-
-                    {/* Bioluminescent affinity core */}
-                    <ellipse
-                      cx="0"
-                      cy="-1.4"
-                      rx="2"
-                      ry="2.6"
-                      fill="#c084fc"
-                      opacity="0.3"
-                      className="voidhawk-core-pulse"
-                    />
-                    <path
-                      d="M 0 -3.9 C 1.05 -2.6, 1.25 -1.3, 0 1 C -1.25 -1.3, -1.05 -2.6, 0 -3.9 Z"
-                      fill="url(#voidhawkBoardCore)"
-                      className="voidhawk-core-pulse"
-                    />
-                  </g>
-                )}
-
                 {/* Dropped salvage badge */}
                 {hasLoot && !hasThreat && (
                   <g transform={isHero ? 'translate(0, 18.5)' : 'translate(0, 17)'}>
@@ -1496,6 +1897,324 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
               </g>
             );
           })}
+
+          {/* Layer 1: Inspect Galaxy Flight Trail */}
+          {inspectMode && flightTrailSegments.length > 0 && (
+            <g pointerEvents="none">
+              {flightTrailSegments.map((seg, i) => (
+                <React.Fragment key={`trail_${i}`}>
+                  <line
+                    x1={seg.x1}
+                    y1={seg.y1}
+                    x2={seg.x2}
+                    y2={seg.y2}
+                    stroke={seg.isWarp ? '#c084fc' : '#38bdf8'}
+                    strokeWidth={seg.isWarp ? 4.5 : 5}
+                    strokeLinecap="round"
+                    opacity="0.22"
+                  />
+                  <line
+                    x1={seg.x1}
+                    y1={seg.y1}
+                    x2={seg.x2}
+                    y2={seg.y2}
+                    stroke={seg.isWarp ? '#e879f9' : '#7dd3fc'}
+                    strokeWidth={seg.isWarp ? 1.8 : 2.1}
+                    strokeLinecap="round"
+                    strokeDasharray={seg.isWarp ? '5 4' : undefined}
+                    opacity="0.88"
+                  />
+                </React.Fragment>
+              ))}
+              {(() => {
+                const start = flightTrailSegments[0];
+                const end = flightTrailSegments[flightTrailSegments.length - 1];
+                return (
+                  <>
+                    <circle
+                      cx={start.x1}
+                      cy={start.y1}
+                      r="5"
+                      fill="none"
+                      stroke="#22d3ee"
+                      strokeWidth="2"
+                      opacity="0.9"
+                    />
+                    <circle
+                      cx={end.x2}
+                      cy={end.y2}
+                      r="4.5"
+                      fill={state.phase === 'victory' ? '#fde68a' : '#f87171'}
+                      stroke="#050810"
+                      strokeWidth="1.5"
+                    />
+                  </>
+                );
+              })()}
+            </g>
+          )}
+
+          {/* Layer 2: Board Micro-VFX (radar pings, threat shatters, jammer pulses, darkened outposts) */}
+          {vfxList.length > 0 && (
+            <g pointerEvents="none">
+              {vfxList.map((v) => (
+                <g key={`vfx_${v.id}`} transform={`translate(${v.x.toFixed(1)}, ${v.y.toFixed(1)})`}>
+                  {v.kind === 'ping' && (
+                    <circle
+                      r="11"
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="1.8"
+                      className="vfx-ping"
+                    />
+                  )}
+                  {v.kind === 'shatter' && (
+                    <>
+                      <circle
+                        r="14"
+                        fill="rgba(251, 146, 60, 0.2)"
+                        stroke="#fbbf24"
+                        strokeWidth="2.2"
+                        className="vfx-shatter"
+                      />
+                      <circle
+                        r="9"
+                        fill="none"
+                        stroke="#fb7185"
+                        strokeWidth="1.6"
+                        strokeDasharray="3 4"
+                        className="vfx-shatter"
+                      />
+                    </>
+                  )}
+                  {v.kind === 'jam' && (
+                    <>
+                      <circle
+                        r="14"
+                        fill="rgba(192, 132, 252, 0.22)"
+                        stroke="#c084fc"
+                        strokeWidth="2.2"
+                        strokeDasharray="4 3"
+                        className="vfx-jam"
+                      />
+                      <circle
+                        r="10"
+                        fill="none"
+                        stroke="#e879f9"
+                        strokeWidth="1.4"
+                        className="vfx-jam"
+                      />
+                    </>
+                  )}
+                  {v.kind === 'outpost_dark' && (
+                    <circle
+                      r="12"
+                      fill="rgba(251, 191, 36, 0.16)"
+                      stroke="#fbbf24"
+                      strokeWidth="1.8"
+                      className="vfx-outpost-dark"
+                    />
+                  )}
+                </g>
+              ))}
+            </g>
+          )}
+
+          {/* Layer 3: Wormhole Rim Arc Travel Spark */}
+          {warpSpark && (
+            <g
+              pointerEvents="none"
+              transform={`translate(${warpSpark.x.toFixed(1)}, ${warpSpark.y.toFixed(1)})`}
+              opacity={warpSpark.opacity.toFixed(2)}
+            >
+              <circle r="13" fill={warpSpark.color} opacity="0.28" />
+              <circle r="6.5" fill={warpSpark.color} opacity="0.72" />
+              <circle r="2.8" fill="#ffffff" />
+            </g>
+          )}
+
+          {/* Layer 4: Animated Living Voidhawk (smoothly glides across waypoints with Hull-reactive bioluminescence) */}
+          {heroTile && (
+            <g
+              pointerEvents="none"
+              transform={`translate(${shipPose.x.toFixed(1)}, ${shipPose.y.toFixed(1)})`}
+            >
+              {/* Cloaking Drive emerald phase halo */}
+              {state.skills.includes('shadowstep') && (
+                <circle
+                  r="13.5"
+                  fill="none"
+                  stroke="#34d399"
+                  strokeWidth="1.15"
+                  strokeDasharray="3 3.5"
+                  className="voidhawk-cloak-halo"
+                />
+              )}
+
+              {/* Deflector Shield subtle rotating rim */}
+              {state.bucklerReady && (
+                <circle
+                  r="11.6"
+                  fill="none"
+                  stroke="#7dd3fc"
+                  strokeWidth="1.2"
+                  strokeDasharray="7 4"
+                  opacity="0.72"
+                  className="voidhawk-shield-spin"
+                />
+              )}
+
+              <g transform={`rotate(${shipPose.angleDeg.toFixed(1)})`}>
+                {/* Delicate trailing bio-filaments (elongate while gliding) */}
+                <g
+                  fill="none"
+                  stroke="url(#voidhawkBoardTail)"
+                  strokeWidth={shipPose.moving ? '1.1' : '0.9'}
+                  strokeLinecap="round"
+                >
+                  <path
+                    d={
+                      shipPose.moving
+                        ? 'M -1.5 6.8 C -2.1 9.0, -1.2 10.6, -2.2 12.2'
+                        : 'M -1.5 6.8 C -1.8 8.2, -1.3 9.2, -2.1 10.2'
+                    }
+                  />
+                  <path
+                    d={
+                      shipPose.moving
+                        ? 'M 1.5 6.8 C 2.1 9.0, 1.2 10.6, 2.2 12.2'
+                        : 'M 1.5 6.8 C 1.8 8.2, 1.3 9.2, 2.1 10.2'
+                    }
+                  />
+                  <path
+                    d={
+                      shipPose.moving
+                        ? 'M 0 7 C 0 9.2, 0 11.0, 0 12.8'
+                        : 'M 0 7 C 0 8.4, 0 9.4, 0 10.4'
+                    }
+                    strokeWidth="0.8"
+                    opacity="0.9"
+                  />
+                </g>
+
+                {/* Dark contrast backing so the ship pops cleanly over any landmark/node */}
+                <path
+                  d="M 0 -8.2 C 3.2 -6.8, 5.5 -2.8, 5.6 1 C 5.7 4.7, 3.3 7, 0 7 C -3.3 7, -5.7 4.7, -5.6 1 C -5.5 -2.8, -3.2 -6.8, 0 -8.2 Z"
+                  fill="#050810"
+                  stroke="#050810"
+                  strokeWidth="2.4"
+                  strokeLinejoin="round"
+                />
+
+                {/* Main all-convex living carapace (reacts to Hull integrity) */}
+                <path
+                  d="M 0 -8.2 C 3.2 -6.8, 5.5 -2.8, 5.6 1 C 5.7 4.7, 3.3 7, 0 7 C -3.3 7, -5.7 4.7, -5.6 1 C -5.5 -2.8, -3.2 -6.8, 0 -8.2 Z"
+                  fill={
+                    hullMood === 'crit'
+                      ? 'url(#voidhawkHullCrit)'
+                      : hullMood === 'warn'
+                        ? 'url(#voidhawkHullWarn)'
+                        : 'url(#voidhawkBoardHull)'
+                  }
+                  stroke={
+                    hullMood === 'crit'
+                      ? '#fda4af'
+                      : hullMood === 'warn'
+                        ? '#fde68a'
+                        : 'url(#voidhawkBoardRim)'
+                  }
+                  strokeWidth="1.05"
+                  strokeLinejoin="round"
+                />
+
+                {/* Marbled neural webbing & dorsal sheen */}
+                <g fill="none" strokeLinecap="round">
+                  <path
+                    d="M 0 -7 C -1.5 -4.4, -3.4 -2, -3.8 1.5 C -4 3.6, -2.9 5.5, -1.4 6.4 M 0 -7 C 1.5 -4.4, 3.4 -2, 3.8 1.5 C 4 3.6, 2.9 5.5, 1.4 6.4"
+                    stroke={
+                      hullMood === 'crit'
+                        ? '#f43f5e'
+                        : hullMood === 'warn'
+                          ? '#f59e0b'
+                          : '#a855f7'
+                    }
+                    strokeWidth="1.15"
+                    opacity="0.48"
+                  />
+                  <path
+                    d="M 0 -6.6 C -1.3 -4.2, -3.1 -1.9, -3.6 1.4 C -3.8 3.2, -2.8 5, -1.4 6.1 M 0 -6.6 C 1.3 -4.2, 3.1 -1.9, 3.6 1.4 C 3.8 3.2, 2.8 5, 1.4 6.1"
+                    stroke={
+                      hullMood === 'crit'
+                        ? '#fecdd3'
+                        : hullMood === 'warn'
+                          ? '#fef3c7'
+                          : '#e879f9'
+                    }
+                    strokeWidth="0.62"
+                    opacity="0.82"
+                  />
+                  <path
+                    d="M -3.2 1.6 C -1.8 2.8, -0.8 3.2, 0 3.2 C 0.8 3.2, 1.8 2.8, 3.2 1.6"
+                    stroke={
+                      hullMood === 'crit'
+                        ? '#fda4af'
+                        : hullMood === 'warn'
+                          ? '#fde68a'
+                          : '#e879f9'
+                    }
+                    strokeWidth="0.55"
+                    opacity="0.65"
+                  />
+                  <path
+                    d="M -1.3 -6.6 C -3 -5.1, -4.1 -3, -4.5 -0.6"
+                    stroke="#7dd3fc"
+                    strokeWidth="0.7"
+                    opacity="0.4"
+                  />
+                </g>
+
+                {/* Bioluminescent affinity core (pulses faster at low Hull) */}
+                <ellipse
+                  cx="0"
+                  cy="-1.4"
+                  rx="2"
+                  ry="2.6"
+                  fill={
+                    hullMood === 'crit'
+                      ? '#fb7185'
+                      : hullMood === 'warn'
+                        ? '#fbbf24'
+                        : '#c084fc'
+                  }
+                  opacity="0.34"
+                  className={
+                    hullMood === 'crit'
+                      ? 'voidhawk-core-crit'
+                      : hullMood === 'warn'
+                        ? 'voidhawk-core-warn'
+                        : 'voidhawk-core-pulse'
+                  }
+                />
+                <path
+                  d="M 0 -3.9 C 1.05 -2.6, 1.25 -1.3, 0 1 C -1.25 -1.3, -1.05 -2.6, 0 -3.9 Z"
+                  fill={
+                    hullMood === 'crit'
+                      ? 'url(#voidhawkCoreCrit)'
+                      : hullMood === 'warn'
+                        ? 'url(#voidhawkCoreWarn)'
+                        : 'url(#voidhawkBoardCore)'
+                  }
+                  className={
+                    hullMood === 'crit'
+                      ? 'voidhawk-core-crit'
+                      : hullMood === 'warn'
+                        ? 'voidhawk-core-warn'
+                        : 'voidhawk-core-pulse'
+                  }
+                />
+              </g>
+            </g>
+          )}
         </g>
       </svg>
 
@@ -1505,7 +2224,7 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
           className="map-ctrl-btn"
           onClick={(e) => {
             e.stopPropagation();
-            centerOnTile(state.heroKey, Math.max(1.0, cam.scale));
+            centerOnTile(state.heroKey, Math.max(1.0, cam.scale), true);
           }}
           title="Center on Ship"
           aria-label="Center on ship"
@@ -1516,10 +2235,10 @@ export const DungeonBoard: React.FC<DungeonBoardProps> = ({
           className="map-ctrl-btn"
           onClick={(e) => {
             e.stopPropagation();
-            fitGalaxy();
+            fitGalaxy(inspectMode, true);
           }}
-          title="Fit Scanned Galaxy"
-          aria-label="Fit scanned galaxy"
+          title={inspectMode ? 'Fit Entire Galaxy' : 'Fit Scanned Galaxy'}
+          aria-label={inspectMode ? 'Fit entire galaxy' : 'Fit scanned galaxy'}
         >
           ⊡
         </button>

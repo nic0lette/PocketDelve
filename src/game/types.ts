@@ -199,6 +199,9 @@ export interface ActiveCombat {
   bloodPactPaid: boolean;
   outcome: CombatOutcome | null;
   pushedThrough?: boolean;
+  hazardTiePush?: boolean;
+  edgeCalibrationTriggered?: boolean;
+  thrusterRerolls?: Array<{ index: 0 | 1; from: number; to: number }>;
   damageTaken: number;
   healedAmount: number;
   rerollCount: number;
@@ -248,6 +251,8 @@ export interface RunStats {
 
 export interface GameSettings {
   autoUpgradeWeapons: boolean;
+  showExactOdds: boolean;
+  soundEnabled: boolean;
 }
 
 export interface PersistedStats {
@@ -281,6 +286,11 @@ export interface GameState {
   pendingLootQueue: PendingLoot[];
   banishMode: boolean;
   autoUpgradeWeapons: boolean;
+  showExactOdds?: boolean;
+  visitedOrder?: TileKey[];
+  lastMovePath?: TileKey[];
+  lastMoveWasWarp?: boolean;
+  lastMoveId?: number;
   stats: RunStats;
   score: ScoreBreakdown | null;
   lastMessage: string | null;

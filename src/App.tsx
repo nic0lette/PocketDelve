@@ -7,6 +7,7 @@ import { LoadoutBar } from './components/LoadoutBar';
 import { RoomStrip } from './components/RoomStrip';
 import { ShipShowcase } from './components/ShipShowcase';
 import { TopBar } from './components/TopBar';
+import { setAudioEnabled, sfx } from './game/audio';
 import {
   acceptCombatResult,
   cancelBanishMode,
@@ -23,6 +24,7 @@ import {
   leaveLootOnFloor,
   loadActiveRun,
   loadPersistedStats,
+  loadSettings,
   moveToSafeTile,
   openBookModal,
   openChestChoice,
@@ -37,13 +39,15 @@ import {
   salvageLoot,
   saveActiveRun,
   setAutoUpgradeWeapons,
+  setShowExactOdds,
+  setSoundSetting,
   startBanishMode,
   toggleBloodPact,
   toggleCombatScroll,
   useMendScroll,
   warpThroughPortal,
 } from './game/engine';
-import type { GameState, PersistedStats } from './game/types';
+import type { GameState, PersistedStats, TileKey } from './game/types';
 import { registerServiceWorker } from './pwa';
 
 function summarizeRun(run: GameState | null): SavedRunSummary | null {
@@ -67,20 +71,40 @@ function isShipShowcaseUrl(): boolean {
   );
 }
 
+function getInitialUrlSeed(): number | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('seed');
+  if (!raw) return null;
+  const parsed = parseInt(raw.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 export const App: React.FC = () => {
+  const [initialSeed] = useState<number | null>(() => getInitialUrlSeed());
   const [persisted, setPersisted] = useState<PersistedStats>(() => loadPersistedStats());
-  const [state, setState] = useState<GameState | null>(() => loadActiveRun());
+  const [prevPersisted, setPrevPersisted] = useState<PersistedStats>(() => loadPersistedStats());
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSettings().soundEnabled);
+  // If user opened a shared ?seed= link, show title screen pre-filled with that seed (keeping saved run resumable)
+  const [state, setState] = useState<GameState | null>(() =>
+    getInitialUrlSeed() !== null ? null : loadActiveRun()
+  );
   const [savedSummary, setSavedSummary] = useState<SavedRunSummary | null>(() =>
     summarizeRun(loadActiveRun())
   );
   const [showShipShowcase, setShowShipShowcase] = useState<boolean>(() => isShipShowcaseUrl());
   const [updateHandler, setUpdateHandler] = useState<(() => void) | null>(null);
   const [shaking, setShaking] = useState(false);
+  const [inspectMode, setInspectMode] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<{ key: TileKey; nonce: number } | null>(null);
 
   const stateRef = useRef<GameState | null>(state);
   const recordedSeedRef = useRef<number | null>(null);
-  const lastShakeLossRef = useRef<number>(0);
+  const lastDamageTakenRef = useRef<number>(state?.stats.damageTaken ?? 0);
   const shakeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setAudioEnabled(soundEnabled);
+  }, [soundEnabled]);
 
   useEffect(() => {
     const onHash = () => setShowShipShowcase(isShipShowcaseUrl());
@@ -141,37 +165,35 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const combatPhase = state?.combat?.phase;
-  const combatOutcome = state?.combat?.outcome;
-  const fightsLost = state?.stats.fightsLost ?? 0;
+  // Trigger screen shake whenever Hull takes damage (combat breach, hazard damage, or Reactor Bleed)
+  const damageTaken = state?.stats.damageTaken ?? 0;
   useEffect(() => {
     if (!state) {
-      lastShakeLossRef.current = 0;
+      lastDamageTakenRef.current = 0;
       setShaking(false);
       return;
     }
-    if (
-      combatPhase === 'resolved' &&
-      combatOutcome === 'lose' &&
-      fightsLost > lastShakeLossRef.current
-    ) {
-      lastShakeLossRef.current = fightsLost;
+    if (damageTaken > lastDamageTakenRef.current) {
+      lastDamageTakenRef.current = damageTaken;
       setShaking(true);
       if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
       shakeTimerRef.current = window.setTimeout(() => {
         setShaking(false);
         shakeTimerRef.current = null;
       }, 400);
+    } else if (damageTaken < lastDamageTakenRef.current) {
+      lastDamageTakenRef.current = damageTaken;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [combatPhase, combatOutcome, fightsLost]);
+  }, [damageTaken, state === null]);
 
-  // Persist stats once per finished run
+  // Persist stats once per finished run (snapshot pre-run bests first for debrief record badges)
   useEffect(() => {
     if (!state) return;
     if ((state.phase === 'victory' || state.phase === 'defeat') && state.score) {
       if (recordedSeedRef.current !== state.seed) {
         recordedSeedRef.current = state.seed;
+        setPrevPersisted(persisted);
         const updated = recordRunResult(
           state.phase === 'victory',
           state.score.total,
@@ -180,24 +202,27 @@ export const App: React.FC = () => {
         setPersisted(updated);
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
-  // Auto-dismiss toasts after 2.6s
+  // Auto-dismiss toasts after 3.8s
   useEffect(() => {
     if (!state || state.toasts.length === 0) return;
     const latest = state.toasts[0];
     const timer = window.setTimeout(() => {
       setState((prev) => (prev ? dismissToast(prev, latest.id) : prev));
-    }, 2600);
+    }, 3800);
     return () => window.clearTimeout(timer);
   }, [state?.toasts]);
 
-  // Escape cancels Jammer mode or dismisses open non-combat modal
+  // Escape exits Inspect Galaxy, cancels Jammer mode, or dismisses open non-combat modal
   useEffect(() => {
     if (!state) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (state.banishMode) {
+      if (inspectMode) {
+        setInspectMode(false);
+      } else if (state.banishMode) {
         setState((prev) => (prev ? cancelBanishMode(prev) : prev));
       } else if (state.modal.type !== 'none') {
         setState((prev) => (prev ? dismissModal(prev) : prev));
@@ -205,12 +230,16 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [state]);
+  }, [state, inspectMode]);
 
   const startRun = (seed?: number) => {
     recordedSeedRef.current = null;
-    lastShakeLossRef.current = 0;
+    lastDamageTakenRef.current = 0;
     setShaking(false);
+    setInspectMode(false);
+    setFocusTarget(null);
+    setPrevPersisted(persisted);
+    sfx.toggle();
     const fresh = createInitialState(seed);
     saveActiveRun(fresh);
     setSavedSummary(summarizeRun(fresh));
@@ -226,16 +255,31 @@ export const App: React.FC = () => {
       clearActiveRun();
       setSavedSummary(null);
     }
+    setInspectMode(false);
+    setFocusTarget(null);
     setState(null);
   };
 
   const resumeSavedRun = () => {
     const loaded = loadActiveRun();
     if (loaded) {
+      lastDamageTakenRef.current = loaded.stats.damageTaken;
+      setInspectMode(false);
+      setFocusTarget(null);
+      setPrevPersisted(persisted);
+      sfx.toggle();
       setState(loaded);
     } else {
       setSavedSummary(null);
     }
+  };
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setSoundSetting(next);
+    setAudioEnabled(next);
+    if (next) sfx.toggle();
   };
 
   const updateBanner = updateHandler ? (
@@ -285,6 +329,7 @@ export const App: React.FC = () => {
         <HeroSelect
           stats={persisted}
           savedRun={savedSummary}
+          initialSeed={initialSeed}
           onResume={resumeSavedRun}
           onStart={startRun}
           onOpenShipShowcase={openShipShowcase}
@@ -293,11 +338,22 @@ export const App: React.FC = () => {
     );
   }
 
+  const isRunOver = state.phase === 'victory' || state.phase === 'defeat';
+
   return (
     <div className={`app-shell ${shaking ? 'screen-shake' : ''}`}>
       <TopBar
         state={state}
-        onOpenRules={() => setState((prev) => (prev ? openRulesModal(prev) : prev))}
+        soundEnabled={soundEnabled}
+        onToggleSound={handleToggleSound}
+        onFocusBoss={() => {
+          sfx.toggle();
+          setFocusTarget({ key: state.bossKey, nonce: Date.now() });
+        }}
+        onOpenRules={() => {
+          sfx.toggle();
+          setState((prev) => (prev ? openRulesModal(prev) : prev));
+        }}
         onRestart={returnToMenu}
       />
 
@@ -305,9 +361,25 @@ export const App: React.FC = () => {
 
       <DungeonBoard
         state={state}
-        onTapSafeTile={(k) => setState((prev) => (prev ? moveToSafeTile(prev, k) : prev))}
-        onTapMonsterTile={(k) => setState((prev) => (prev ? openCombat(prev, k) : prev))}
-        onBanishMonsterTile={(k) => setState((prev) => (prev ? executeBanish(prev, k) : prev))}
+        focusTarget={focusTarget}
+        inspectMode={inspectMode}
+        onTapSafeTile={(k) => {
+          const cur = stateRef.current;
+          if (!cur) return;
+          const next = moveToSafeTile(cur, k);
+          if (next.heroKey !== cur.heroKey) {
+            sfx.move(Math.max(1, (next.lastMovePath?.length ?? 2) - 1));
+          }
+          setState(next);
+        }}
+        onTapMonsterTile={(k) => {
+          sfx.toggle();
+          setState((prev) => (prev ? openCombat(prev, k) : prev));
+        }}
+        onBanishMonsterTile={(k) => {
+          sfx.jammer();
+          setState((prev) => (prev ? executeBanish(prev, k) : prev));
+        }}
         onCancelBanish={() => setState((prev) => (prev ? cancelBanishMode(prev) : prev))}
       />
 
@@ -324,33 +396,84 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <RoomStrip
-        state={state}
-        onDrinkFountain={() => setState((prev) => (prev ? drinkFountain(prev) : prev))}
-        onHailOutpost={() => setState((prev) => (prev ? hailUsedOutpost(prev) : prev))}
-        onOpenChest={() => setState((prev) => (prev ? openChestModal(prev) : prev))}
-        onOpenBook={() => setState((prev) => (prev ? openBookModal(prev) : prev))}
-        onWarpPortal={(destKey) =>
-          setState((prev) => (prev ? warpThroughPortal(prev, destKey) : prev))
-        }
-        onTakeFloorLoot={(tileKey, idx) =>
-          setState((prev) => (prev ? pickUpFloorLoot(prev, tileKey, idx) : prev))
-        }
-        onSalvageFloorLoot={(tileKey, idx) =>
-          setState((prev) => (prev ? salvageFloorLoot(prev, tileKey, idx) : prev))
-        }
-      />
+      {inspectMode && isRunOver ? (
+        <div className="inspect-bar">
+          <div className="inspect-bar-meta">
+            <strong>{state.phase === 'victory' ? '✦ Horizon Breached' : '◌ Signal Lost'}</strong>
+            <span>
+              {state.score?.roomsVisited ?? 0}/{state.score?.totalRooms ?? 46} stars · Seed {state.seed}
+            </span>
+          </div>
+          <div className="inspect-bar-actions">
+            <button className="btn btn-secondary btn-sm" onClick={() => setInspectMode(false)}>
+              Back to Debrief
+            </button>
+            <button className="btn btn-primary btn-sm" onClick={() => startRun()}>
+              Launch Again
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <RoomStrip
+            state={state}
+            onDrinkFountain={() => {
+              sfx.outpostDock();
+              setState((prev) => (prev ? drinkFountain(prev) : prev));
+            }}
+            onHailOutpost={() => {
+              sfx.outpostStatic();
+              setState((prev) => (prev ? hailUsedOutpost(prev) : prev));
+            }}
+            onOpenChest={() => {
+              sfx.toggle();
+              setState((prev) => (prev ? openChestModal(prev) : prev));
+            }}
+            onOpenBook={() => {
+              sfx.toggle();
+              setState((prev) => (prev ? openBookModal(prev) : prev));
+            }}
+            onWarpPortal={(destKey) => {
+              sfx.warp();
+              setState((prev) => (prev ? warpThroughPortal(prev, destKey) : prev));
+            }}
+            onTakeFloorLoot={(tileKey, idx) => {
+              sfx.loot();
+              setState((prev) => (prev ? pickUpFloorLoot(prev, tileKey, idx) : prev));
+            }}
+            onSalvageFloorLoot={(tileKey, idx) => {
+              sfx.salvage();
+              setState((prev) => (prev ? salvageFloorLoot(prev, tileKey, idx) : prev));
+            }}
+          />
 
-      <LoadoutBar
-        state={state}
-        onUseMend={() => setState((prev) => (prev ? useMendScroll(prev) : prev))}
-        onToggleBanish={() => setState((prev) => (prev ? startBanishMode(prev) : prev))}
-      />
+          <LoadoutBar
+            state={state}
+            onUseMend={() => {
+              const cur = stateRef.current;
+              if (cur && cur.hp < cur.maxHp && cur.scrolls.some((s) => s.kind === 'mend')) {
+                sfx.outpostDock();
+              }
+              setState((prev) => (prev ? useMendScroll(prev) : prev));
+            }}
+            onToggleBanish={() => {
+              sfx.toggle();
+              setState((prev) => (prev ? startBanishMode(prev) : prev));
+            }}
+          />
+        </>
+      )}
 
       <CombatSheet
         state={state}
-        onToggleScroll={(id) => setState((prev) => (prev ? toggleCombatScroll(prev, id) : prev))}
-        onToggleBloodPact={() => setState((prev) => (prev ? toggleBloodPact(prev) : prev))}
+        onToggleScroll={(id) => {
+          sfx.toggle();
+          setState((prev) => (prev ? toggleCombatScroll(prev, id) : prev));
+        }}
+        onToggleBloodPact={() => {
+          sfx.toggle();
+          setState((prev) => (prev ? toggleBloodPact(prev) : prev));
+        }}
         onRoll={() => setState((prev) => (prev ? rollCombat(prev) : prev))}
         onReroll={(src) => setState((prev) => (prev ? rerollCombat(prev, src) : prev))}
         onAcceptResult={() => setState((prev) => (prev ? acceptCombatResult(prev) : prev))}
@@ -359,21 +482,41 @@ export const App: React.FC = () => {
 
       <ActionModals
         state={state}
-        onChestChoice={(choice) =>
-          setState((prev) => (prev ? openChestChoice(prev, choice) : prev))
-        }
-        onChooseBookSkill={(skillId) =>
-          setState((prev) => (prev ? chooseBookSkill(prev, skillId) : prev))
-        }
-        onSwapLoot={(idx) => setState((prev) => (prev ? equipOrSwapLoot(prev, idx) : prev))}
-        onSalvageLoot={() => setState((prev) => (prev ? salvageLoot(prev) : prev))}
+        prevPersisted={prevPersisted}
+        inspectMode={inspectMode}
+        onChestChoice={(choice) => {
+          sfx.ruin();
+          setState((prev) => (prev ? openChestChoice(prev, choice) : prev));
+        }}
+        onChooseBookSkill={(skillId) => {
+          sfx.monolith();
+          setState((prev) => (prev ? chooseBookSkill(prev, skillId) : prev));
+        }}
+        onSwapLoot={(idx) => {
+          sfx.loot();
+          setState((prev) => (prev ? equipOrSwapLoot(prev, idx) : prev));
+        }}
+        onSalvageLoot={() => {
+          sfx.salvage();
+          setState((prev) => (prev ? salvageLoot(prev) : prev));
+        }}
         onLeaveLoot={() => setState((prev) => (prev ? leaveLootOnFloor(prev) : prev))}
-        onToggleAutoUpgrade={() =>
+        onToggleAutoUpgrade={() => {
+          sfx.toggle();
           setState((prev) =>
             prev ? setAutoUpgradeWeapons(prev, !prev.autoUpgradeWeapons) : prev
-          )
-        }
+          );
+        }}
+        onToggleExactOdds={() => {
+          sfx.toggle();
+          setState((prev) => (prev ? setShowExactOdds(prev, !prev.showExactOdds) : prev));
+        }}
         onDismiss={() => setState((prev) => (prev ? dismissModal(prev) : prev))}
+        onInspectGalaxy={() => {
+          sfx.toggle();
+          setInspectMode(true);
+        }}
+        onRetrySeed={() => startRun(state.seed)}
         onPlayAgain={() => startRun()}
         onMenu={returnToMenu}
       />

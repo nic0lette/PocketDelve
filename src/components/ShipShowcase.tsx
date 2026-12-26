@@ -28,7 +28,7 @@ const PALETTES: Array<{ id: PaletteId; label: string; color?: string }> = [
   { id: 'blue', label: 'Blue 85%+', color: '#38bdf8' },
   { id: 'green', label: 'Green 65%+', color: '#4ade80' },
   { id: 'yellow', label: 'Yellow 45%+', color: '#facc15' },
-  { id: 'orange', label: 'Orange 25%+', color: '#fb923c' },
+  { id: 'orange', label: 'Orange 20%+', color: '#fb923c' },
   { id: 'red', label: 'Red <20%', color: '#f87171' },
 ];
 
@@ -445,7 +445,7 @@ export const ShipShowcase: React.FC<ShipShowcaseProps> = ({ onBack }) => {
                         fill="url(#sc-vh-core)"
                         className="voidhawk-core-pulse"
                       />
-                      <text y="24.5" textAnchor="middle" fill="#bae6fd" fontSize="6" fontWeight="700">
+                      <text y="27.5" textAnchor="middle" fill="#bae6fd" fontSize="6" fontWeight="700">
                         You
                       </text>
                     </g>

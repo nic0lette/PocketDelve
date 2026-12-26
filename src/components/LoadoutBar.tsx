@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SCROLL_DEFS, SKILL_DEFS, TRINKET_DEFS } from '../game/content';
 import { getWeaponsAtk } from '../game/odds';
 import type { GameState } from '../game/types';
@@ -17,6 +17,11 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({
 }) => {
   const [tip, setTip] = useState<string | null>(null);
   const atk = getWeaponsAtk(state.weapons);
+
+  // Auto-dismiss stale tooltips when entering combat, jumping stars, or changing loadout
+  useEffect(() => {
+    setTip(null);
+  }, [state.combat, state.heroKey, state.scrolls.length, state.weapons.length, state.seed]);
 
   const showTip = (text: string) => {
     setTip((prev) => (prev === text ? null : text));
@@ -37,8 +42,8 @@ export const LoadoutBar: React.FC<LoadoutBarProps> = ({
           onClick={() =>
             showTip(
               state.skills.length > 0
-                ? `Starship · ${state.skills.length} subsystem(s) online`
-                : 'Starship · Find First Ones’ Monoliths to revive subsystems'
+                ? `Voidhawk · ${state.skills.length} subsystem(s) online`
+                : 'Voidhawk · Find First Ones’ Monoliths to revive subsystems'
             )
           }
         >

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   SCROLL_DEFS,
   SKILL_DEFS,
@@ -6,57 +6,157 @@ import {
   describeLoot,
 } from '../game/content';
 import { getSalvageValue } from '../game/engine';
-import type { GameState, SkillId } from '../game/types';
-import { BookIcon, ChestIcon, ScrollIcon, SwordIcon } from './Icons';
+import type { GameState, PersistedStats, SkillId } from '../game/types';
+import { BookIcon, ChestIcon, MapDropBadge, ScrollIcon, SwordIcon } from './Icons';
 
 interface ActionModalsProps {
   state: GameState;
+  prevPersisted: PersistedStats;
+  inspectMode: boolean;
   onChestChoice: (choice: 'trinket' | 'bundle') => void;
   onChooseBookSkill: (skillId: SkillId) => void;
   onSwapLoot: (slotIndex: number) => void;
   onSalvageLoot: () => void;
   onLeaveLoot: () => void;
   onToggleAutoUpgrade: () => void;
+  onToggleExactOdds: () => void;
   onDismiss: () => void;
+  onInspectGalaxy: () => void;
+  onRetrySeed: () => void;
   onPlayAgain: () => void;
   onMenu: () => void;
 }
 
+const THREAT_LEGEND = [
+  { label: '85%+', name: 'Safe', color: '#38bdf8' },
+  { label: '65%+', name: 'Favored', color: '#34d399' },
+  { label: '45%+', name: 'Even', color: '#facc15' },
+  { label: '20%+', name: 'Risky', color: '#fb923c' },
+  { label: '<20%', name: 'Deadly', color: '#f87171' },
+];
+
 export const ActionModals: React.FC<ActionModalsProps> = ({
   state,
+  prevPersisted,
+  inspectMode,
   onChestChoice,
   onChooseBookSkill,
   onSwapLoot,
   onSalvageLoot,
   onLeaveLoot,
   onToggleAutoUpgrade,
+  onToggleExactOdds,
   onDismiss,
+  onInspectGalaxy,
+  onRetrySeed,
   onPlayAgain,
   onMenu,
 }) => {
+  const [copied, setCopied] = useState(false);
+
   if ((state.phase === 'victory' || state.phase === 'defeat') && !state.combat) {
+    if (inspectMode) return null;
+
     const isWin = state.phase === 'victory';
     const score = state.score;
     const skipped = score ? Math.max(0, score.totalRooms - score.roomsVisited) : 0;
+    const isNewBest = Boolean(isWin && score && score.total > prevPersisted.bestScore);
+    const isNewLeanest = Boolean(
+      isWin &&
+        score &&
+        (prevPersisted.fewestRoomsWin === null || score.roomsVisited < prevPersisted.fewestRoomsWin)
+    );
+    const outpostsSpared = Object.values(state.tiles).filter((t) => t.fountain?.active).length;
+
+    const copyFlightLog = () => {
+      const origin =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}${window.location.pathname}?seed=${state.seed}`
+          : `?seed=${state.seed}`;
+      const mods =
+        state.weapons.length > 0
+          ? state.weapons.map((w) => `${w.name} (+${w.atk})`).join(', ')
+          : 'None';
+      const subs =
+        state.skills.length > 0 ? state.skills.map((s) => SKILL_DEFS[s].name).join(', ') : 'None';
+      const protos =
+        state.trinkets.length > 0
+          ? state.trinkets.map((t) => TRINKET_DEFS[t].name).join(', ')
+          : 'None';
+      const lines = [
+        `✦ Event Horizon — ${isWin ? 'HORIZON BREACHED' : 'SIGNAL LOST'}`,
+        `Sector: ${state.macroName} · Seed ${state.seed}`,
+        `Score: ◆ ${score?.total ?? 0} | Stars: ${score?.roomsVisited ?? 0}/${score?.totalRooms ?? 46} | Hull: ${state.hp}/${state.maxHp} | Outposts Spared: ${outpostsSpared}/2`,
+        `Modules: ${mods}`,
+        `Subsystems: ${subs} | Prototypes: ${protos}`,
+        origin,
+      ];
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(lines.join('\n')).catch(() => {});
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    };
 
     return (
       <div className="sheet-backdrop center">
-        <div className="sheet modal-card">
-          <div style={{ textAlign: 'center', marginBottom: 14 }}>
-            <div style={{ fontSize: 38, marginBottom: 4 }}>{isWin ? '✦' : '◌'}</div>
-            <h2 className="sheet-title">
-              {isWin ? 'Horizon Breached!' : 'Signal Lost'}
-            </h2>
+        <div
+          className={`sheet modal-card ${isWin ? 'victory-card' : 'defeat-card'}`}
+          role="dialog"
+          aria-modal="true"
+          aria-label={isWin ? 'Horizon Breached' : 'Signal Lost'}
+        >
+          <div style={{ textAlign: 'center', marginBottom: 12 }}>
+            <div
+              style={{
+                fontSize: 38,
+                marginBottom: 4,
+                color: isWin ? '#fde68a' : '#f87171',
+                textShadow: isWin
+                  ? '0 0 22px rgba(251, 191, 36, 0.55)'
+                  : '0 0 18px rgba(248, 113, 113, 0.45)',
+              }}
+            >
+              {isWin ? '✦' : '◌'}
+            </div>
+            <h2 className="sheet-title">{isWin ? 'Horizon Breached!' : 'Signal Lost'}</h2>
             <div className="sheet-subtitle">
               {isWin
                 ? `Jumped home via ${score?.roomsVisited ?? 0}/${score?.totalRooms ?? 46} stars`
-                : 'Hull breached — new galaxy awaits.'}{' '}
+                : 'Hull breached — Voidhawk adrift.'}{' '}
               · {state.macroName} · Seed {state.seed}
             </div>
+            {(isNewBest || isNewLeanest) && (
+              <div className="record-badges-row">
+                {isNewBest && <span className="record-badge best">★ NEW BEST SCORE</span>}
+                {isNewLeanest && <span className="record-badge lean">✦ NEW LEANEST ROUTE</span>}
+              </div>
+            )}
           </div>
 
+          {/* Final Build Recap */}
+          {(state.weapons.length > 0 || state.skills.length > 0 || state.trinkets.length > 0) && (
+            <div className="debrief-build">
+              {state.weapons.map((w) => (
+                <span key={w.id} className="debrief-pill mod">
+                  {w.name} +{w.atk}
+                </span>
+              ))}
+              {state.skills.map((sId) => (
+                <span key={sId} className="debrief-pill skill">
+                  ◆ {SKILL_DEFS[sId].name}
+                </span>
+              ))}
+              {state.trinkets.map((tId) => (
+                <span key={tId} className="debrief-pill proto">
+                  ● {TRINKET_DEFS[tId].name}
+                </span>
+              ))}
+            </div>
+          )}
+
           {score && (
-            <div className="odds-card" style={{ marginBottom: 14 }}>
+            <div className="odds-card" style={{ marginBottom: 12 }}>
               {isWin && (
                 <div className="score-row">
                   <span>Horizon Breached</span>
@@ -74,11 +174,11 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
                 <strong>+{score.treasure}</strong>
               </div>
               <div className="score-row">
-                <span>First One Ruins ({state.stats.chestsOpened})</span>
+                <span>First Ones&apos; Ruins ({state.stats.chestsOpened})</span>
                 <strong>+{score.chestBonus}</strong>
               </div>
               <div className="score-row">
-                <span>Unused Outposts</span>
+                <span>Outposts Spared ({outpostsSpared})</span>
                 <strong>+{score.unusedFountainBonus}</strong>
               </div>
               <div className="score-row">
@@ -92,14 +192,27 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             </div>
           )}
 
-          <div className="btn-row">
-            <button className="btn btn-secondary" onClick={onMenu}>
-              Menu
+          <div className="btn-row" style={{ marginBottom: 8 }}>
+            <button className="btn btn-secondary btn-sm" onClick={onInspectGalaxy}>
+              Inspect Galaxy
+            </button>
+            <button className="btn btn-secondary btn-sm" onClick={copyFlightLog}>
+              {copied ? 'Copied Log ✓' : 'Copy Flight Log'}
+            </button>
+          </div>
+
+          <div className="btn-row" style={{ marginBottom: 8 }}>
+            <button className="btn btn-secondary" onClick={onRetrySeed}>
+              Retry Seed
             </button>
             <button className="btn btn-primary" onClick={onPlayAgain}>
               Launch Again
             </button>
           </div>
+
+          <button className="btn btn-ghost btn-full" onClick={onMenu}>
+            Back to Menu
+          </button>
         </div>
       </div>
     );
@@ -184,7 +297,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             <div className="sheet-title-group">
               <ChestIcon opened={false} size={42} />
               <div>
-                <h2 className="sheet-title">First One Ruins</h2>
+                <h2 className="sheet-title">First Ones&apos; Ruins</h2>
                 <div className="sheet-subtitle">
                   {canOpen
                     ? 'Choose 1 discovery (spends 1 Encrypted Chart)'
@@ -220,7 +333,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             <SwordIcon size={18} />
             <div>
               <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--text)' }}>
-                Modules & Salvage
+                Modules &amp; Salvage
               </div>
               <div style={{ fontSize: 13, color: '#cbd5e1', marginTop: 2 }}>{chest.bundle.label}</div>
             </div>
@@ -310,43 +423,112 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   if (modal.type === 'rules') {
     return (
       <div className="sheet-backdrop center" onClick={onDismiss}>
-        <div className="sheet modal-card" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="sheet modal-card"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings and Field Guide"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="sheet-header">
-            <h2 className="sheet-title">Settings & Rules</h2>
+            <h2 className="sheet-title">Settings &amp; Field Guide</h2>
             <button className="icon-btn" onClick={onDismiss} aria-label="Close">
               ×
             </button>
           </div>
-          <div className="settings-row">
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 13, color: 'var(--text)' }}>
-                Auto-upgrade weakest module
+
+          <div className="settings-stack">
+            <div className="settings-row">
+              <div>
+                <div style={{ fontWeight: 800, fontSize: 13, color: 'var(--text)' }}>
+                  Auto-upgrade weakest module
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Stronger modules automatically swap out your weakest bay (old module stays in orbit).
+                </div>
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                Stronger modules automatically swap out your weakest bay (old module stays in system).
-              </div>
+              <button
+                className={`switch-pill ${state.autoUpgradeWeapons ? 'on' : ''}`}
+                role="switch"
+                aria-checked={state.autoUpgradeWeapons}
+                onClick={onToggleAutoUpgrade}
+              >
+                {state.autoUpgradeWeapons ? 'ON' : 'OFF'}
+              </button>
             </div>
-            <button
-              className={`switch-pill ${state.autoUpgradeWeapons ? 'on' : ''}`}
-              role="switch"
-              aria-checked={state.autoUpgradeWeapons}
-              onClick={onToggleAutoUpgrade}
-            >
-              {state.autoUpgradeWeapons ? 'ON' : 'OFF'}
-            </button>
+
+            <div className="settings-row">
+              <div>
+                <div style={{ fontWeight: 800, fontSize: 13, color: 'var(--text)' }}>
+                  Show exact win / tie / loss %
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Display exact probability bars alongside the minimalist 5-color threat pill.
+                </div>
+              </div>
+              <button
+                className={`switch-pill ${state.showExactOdds ? 'on' : ''}`}
+                role="switch"
+                aria-checked={Boolean(state.showExactOdds)}
+                onClick={onToggleExactOdds}
+              >
+                {state.showExactOdds ? 'ON' : 'OFF'}
+              </button>
+            </div>
           </div>
+
+          {/* Compact Visual Legend */}
+          <div className="legend-card">
+            <div className="legend-title">2d6 + Ship Power vs. Threat Strength</div>
+            <div className="legend-formula">
+              <span><strong>&gt; Str</strong> Clear</span>
+              <span>•</span>
+              <span><strong>= Str</strong> Stalemate (Hazards: 0 Hull push-through)</span>
+              <span>•</span>
+              <span><strong>&lt; Str</strong> Hull Breach</span>
+            </div>
+
+            <div className="legend-threat-row">
+              {THREAT_LEGEND.map((t) => (
+                <span key={t.name} className="legend-threat-chip" style={{ borderColor: `${t.color}66` }}>
+                  <span className="legend-dot" style={{ background: t.color }} />
+                  <span>{t.name}</span>
+                  <span className="legend-pct">{t.label}</span>
+                </span>
+              ))}
+            </div>
+
+            <div className="legend-drops-row">
+              {(
+                [
+                  { kind: 'module', label: 'Module (+PWR)' },
+                  { kind: 'key', label: 'Encrypted Chart' },
+                  { kind: 'consumable', label: 'Consumable' },
+                  { kind: 'boss', label: 'Core Escape' },
+                ] as const
+              ).map((item) => (
+                <span key={item.kind} className="legend-drop-item">
+                  <svg width="15" height="15" viewBox="-7 -7 14 14" aria-hidden="true">
+                    <MapDropBadge kind={item.kind} x={0} y={0} />
+                  </svg>
+                  <span>{item.label}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+
           <div className="rules-list">
             <div className="rules-item">
               <strong>Jumpgate Network (46 stars):</strong> Your hyperdrive is broken beyond repair. Ride First Ones&apos; jumpgates across <em>Outer Rim</em> → <em>Mid Rim</em> → <em>Galactic Core</em> past the Void Gaps.
             </div>
             <div className="rules-item">
-              <strong>Xnyx Patrols vs. Cosmic Hazards:</strong> Solid threat rings are Xnyx ships (block passage until beaten; drop <em>Ship Power Modules</em>, or <em>Encrypted Charts</em> from Pathkeepers to discover First One Ruins). <em>Dashed</em> rings are Cosmic Hazards (Ion Storms, Radiation Belts, Gravity Shear; drop <em>Consumables</em>) — losing deals Hull damage (1, or 2 in the Core), <em>but you still push through and recover the drop</em>.
+              <strong>Xnyx Patrols vs. Cosmic Hazards:</strong> Solid threat rings are Xnyx ships (block passage until beaten; drop <em>Ship Power Modules</em>, or <em>Encrypted Charts</em> from Pathkeepers to discover First Ones&apos; Ruins). <em>Dashed</em> rings are Cosmic Hazards (drop <em>Consumables</em>) — tying slipstreams through for 0 Hull, and losing deals Hull damage (1, or 2 in Core) while still pushing through and recovering the drop.
             </div>
             <div className="rules-item">
               <strong>First Ones&apos; Monoliths:</strong> Outer Rim revives 1 of 3 <em>Combat</em> subsystems; Mid Rim revives 1 of 3 <em>Support</em> subsystems.
             </div>
             <div className="rules-item">
-              <strong>Wormholes (α & β):</strong> Two separate pairs (<code>α↔α</code> Outer↔Mid, <code>β↔β</code> Mid↔Core). Discovering one end reveals only its lone terminus beacon until you jump through.
+              <strong>Wormholes (α &amp; β):</strong> Two separate pairs (<code>α↔α</code> Outer↔Mid, <code>β↔β</code> Mid↔Core). Discovering one end reveals only its lone terminus beacon until you jump through.
             </div>
             <div className="rules-item">
               <strong>Sympathizer Outposts:</strong> One-use full Hull repair + Deflector Shield recharge.

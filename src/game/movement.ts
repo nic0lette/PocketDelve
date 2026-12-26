@@ -18,28 +18,39 @@ export function getSightDepth(state: Pick<GameState, 'trinkets'>): number {
 
 /**
  * Computes all tile keys revealed from originKey within sightDepth steps along open hex jumpgates.
+ * When phaseScanThroughThreats is true (Cloaking Drive), scanning also peers 1 jump past any
+ * revealed living threat so the player can plot cloaked courses to safe stars beyond it.
  */
 export function computeRevealedTiles(
   tiles: Record<TileKey, Tile>,
   originKey: TileKey,
-  sightDepth: number
+  sightDepth: number,
+  phaseScanThroughThreats = false
 ): TileKey[] {
   const seen = new Map<TileKey, number>([[originKey, 0]]);
-  const queue: Array<{ key: TileKey; depth: number }> = [{ key: originKey, depth: 0 }];
+  const queue: Array<{ key: TileKey; depth: number; phased?: boolean }> = [
+    { key: originKey, depth: 0, phased: false },
+  ];
   let idx = 0;
   while (idx < queue.length) {
-    const { key, depth } = queue[idx++];
-    if (depth >= sightDepth) continue;
+    const { key, depth, phased } = queue[idx++];
     const tile = tiles[key];
     if (!tile) continue;
+
+    const canExpandNormal = depth < sightDepth;
+    const canExpandPhase =
+      phaseScanThroughThreats && !phased && depth === sightDepth && hasLivingMonster(tile);
+    if (!canExpandNormal && !canExpandPhase) continue;
+
     for (const dir of DIRECTIONS) {
       if (!tile.doors[dir]) continue;
       const nextKey = toTileKey(tile.x + DIR_OFFSET[dir].x, tile.y + DIR_OFFSET[dir].y);
       if (!tiles[nextKey]) continue;
+      const nextDepth = depth + 1;
       const prevDepth = seen.get(nextKey);
-      if (prevDepth === undefined || depth + 1 < prevDepth) {
-        seen.set(nextKey, depth + 1);
-        queue.push({ key: nextKey, depth: depth + 1 });
+      if (prevDepth === undefined || nextDepth < prevDepth) {
+        seen.set(nextKey, nextDepth);
+        queue.push({ key: nextKey, depth: nextDepth, phased: canExpandPhase && !canExpandNormal });
       }
     }
   }

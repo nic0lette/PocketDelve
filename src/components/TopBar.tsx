@@ -1,14 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { GameState } from '../game/types';
-import { HeartIcon } from './Icons';
+import { HeartIcon, SoundIcon } from './Icons';
 
 interface TopBarProps {
   state: GameState;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  onFocusBoss: () => void;
   onOpenRules: () => void;
   onRestart: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ state, onOpenRules, onRestart }) => {
+export const TopBar: React.FC<TopBarProps> = ({
+  state,
+  soundEnabled,
+  onToggleSound,
+  onFocusBoss,
+  onOpenRules,
+  onRestart,
+}) => {
   const tiles = Object.values(state.tiles);
   const visitedCount = tiles.filter((t) => t.visited).length;
   const bossSpotted = Boolean(state.tiles[state.bossKey]?.revealed);
@@ -35,13 +45,13 @@ export const TopBar: React.FC<TopBarProps> = ({ state, onOpenRules, onRestart })
       const indices: number[] = [];
       for (let i = state.hp; i < prevHp; i++) indices.push(i);
       setLostIndices(indices);
-      const t = window.setTimeout(() => setLostIndices([]), 520);
+      const t = window.setTimeout(() => setLostIndices([]), 540);
       return () => window.clearTimeout(t);
     }
     const indices: number[] = [];
     for (let i = prevHp; i < state.hp; i++) indices.push(i);
     setHealedIndices(indices);
-    const t = window.setTimeout(() => setHealedIndices([]), 450);
+    const t = window.setTimeout(() => setHealedIndices([]), 540);
     return () => window.clearTimeout(t);
   }, [state.hp, state.seed]);
 
@@ -50,36 +60,54 @@ export const TopBar: React.FC<TopBarProps> = ({ state, onOpenRules, onRestart })
       <div className="top-bar-left">
         <div className="hearts-row" aria-label={`Hull ${state.hp} of ${state.maxHp}`}>
           {Array.from({ length: state.maxHp }).map((_, i) => {
-            const cls = lostIndices.includes(i)
-              ? 'heart-pop heart-lost'
-              : healedIndices.includes(i)
-                ? 'heart-pop heart-healed'
-                : 'heart-pop';
+            const isLost = lostIndices.includes(i);
+            const isHealed = healedIndices.includes(i);
             return (
-              <span key={i} className={cls}>
+              <span
+                key={i}
+                className={`heart-slot ${isHealed ? 'heart-healed' : ''}`}
+              >
                 <HeartIcon filled={i < state.hp} size={17} />
+                {isLost && (
+                  <span className="heart-ghost-lost" aria-hidden="true">
+                    <HeartIcon filled={true} size={17} />
+                  </span>
+                )}
               </span>
             );
           })}
         </div>
-        <div className="stat-pill" aria-label={`Salvage ${state.treasure}`}>
+        <div className="stat-pill salvage-pill" aria-label={`Salvage ${state.treasure}`}>
           ◆ {state.treasure}
         </div>
         <div className="stat-pill muted" aria-label={`${visitedCount} of ${tiles.length} stars`}>
           {visitedCount}/{tiles.length}
         </div>
         {bossSpotted && (
-          <div className="stat-pill" style={{ color: '#fda4af' }}>
-            Harvester
-          </div>
+          <button
+            className="stat-pill boss-pill"
+            onClick={onFocusBoss}
+            title="Center map on Schwarzschild Harvester"
+            aria-label="Center map on Schwarzschild Harvester"
+          >
+            ✦ Harvester
+          </button>
         )}
       </div>
 
       <div className="top-bar-right">
+        <button
+          className="icon-btn"
+          onClick={onToggleSound}
+          aria-label={soundEnabled ? 'Mute sound' : 'Unmute sound'}
+          title={soundEnabled ? 'Mute sound' : 'Unmute sound'}
+        >
+          <SoundIcon muted={!soundEnabled} size={16} />
+        </button>
         <button className="icon-btn" onClick={onOpenRules} aria-label="Settings and Rules">
           ?
         </button>
-        <button className="icon-btn" onClick={onRestart} aria-label="New Run">
+        <button className="icon-btn" onClick={onRestart} aria-label="Menu">
           ↺
         </button>
       </div>

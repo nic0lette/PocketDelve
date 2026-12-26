@@ -991,11 +991,13 @@ export const MapDropBadge: React.FC<{
   }
 };
 
-export const DieFace: React.FC<{ value: number; rolling?: boolean; size?: number }> = ({
-  value,
-  rolling,
-  size = 56,
-}) => {
+export const DieFace: React.FC<{
+  value: number;
+  rolling?: boolean;
+  landed?: boolean;
+  highlight?: 'six' | 'double' | 'thruster' | null;
+  size?: number;
+}> = ({ value, rolling, landed, highlight = null, size = 56 }) => {
   const pips: Record<number, Array<[number, number]>> = {
     1: [[24, 24]],
     2: [[14, 14], [34, 34]],
@@ -1006,18 +1008,78 @@ export const DieFace: React.FC<{ value: number; rolling?: boolean; size?: number
   };
   const coords = pips[Math.min(6, Math.max(1, value))] ?? pips[1];
 
+  const stroke =
+    highlight === 'six'
+      ? '#facc15'
+      : highlight === 'double'
+        ? '#fb923c'
+        : highlight === 'thruster'
+          ? '#2dd4bf'
+          : '#38bdf8';
+  const fill =
+    highlight === 'six'
+      ? '#fef9c3'
+      : highlight === 'double'
+        ? '#ffedd5'
+        : highlight === 'thruster'
+          ? '#ccfbf1'
+          : '#e2e8f0';
+
+  const cls = [
+    'die-svg',
+    rolling ? 'die-rolling' : '',
+    landed ? 'die-landed' : '',
+    highlight ? `die-hl-${highlight}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 48 48"
-      className={rolling ? 'die-rolling' : ''}
+      className={cls}
       aria-label={`Die showing ${value}`}
     >
-      <rect x="2" y="2" width="44" height="44" rx="10" fill="#e2e8f0" stroke="#38bdf8" strokeWidth="2" />
+      <rect x="2" y="2" width="44" height="44" rx="10" fill={fill} stroke={stroke} strokeWidth="2.4" />
       {coords.map(([cx, cy], idx) => (
         <circle key={idx} cx={cx} cy={cy} r="4.2" fill="#0f172a" />
       ))}
     </svg>
   );
 };
+
+export const SoundIcon: React.FC<{ muted: boolean; size?: number }> = ({ muted, size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path
+      d="M4 9.5H8L13 5V19L8 14.5H4V9.5Z"
+      fill="currentColor"
+      opacity={muted ? 0.55 : 0.92}
+    />
+    {muted ? (
+      <path
+        d="M16.5 9.5L21 14M21 9.5L16.5 14"
+        stroke="#f87171"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+    ) : (
+      <>
+        <path
+          d="M16.2 8.8C17.4 10 17.4 14 16.2 15.2"
+          stroke="#38bdf8"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+        />
+        <path
+          d="M18.9 6.3C21.3 9.1 21.3 14.9 18.9 17.7"
+          stroke="#38bdf8"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          opacity="0.7"
+        />
+      </>
+    )}
+  </svg>
+);
